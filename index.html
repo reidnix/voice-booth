@@ -103,7 +103,7 @@ a{color:var(--gold)}
 .sh.on{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
 .sh .top{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--mute)}
 .sh .hk{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dots{display:flex;gap:4px;flex-wrap:wrap}.dots i{width:10px;height:10px;border-radius:50%;background:#2a3356}.dots i.d{background:var(--ok)}.dots i.c{background:var(--gold)}.dots i.x{background:var(--warn)}
+.dots{display:flex;gap:4px;flex-wrap:wrap}.dots i{width:10px;height:10px;border-radius:50%;background:#2a3356}.dots i.d{background:var(--ok)}.dots i.p{background:transparent;box-shadow:0 0 0 2px var(--ok) inset}.dots i.c{background:var(--gold)}.dots i.x{background:var(--warn)}
 .sent{color:var(--ok)}
 .booth{display:grid;gap:16px}
 .where{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;color:var(--mute);font-size:15px}
@@ -171,7 +171,7 @@ a{color:var(--gold)}
 {
 // ---------------------------------------------------------------- config
 const CFG = {owner: 'reidnix', repo: 'science-channel', linesPath: 'channel/voice_lines.json', linesRef: 'main',
-             branch: 'voice', version: '1.3', api: (lsGet('vb.api') || 'https://api.github.com')};
+             branch: 'voice', version: '1.4', api: (lsGet('vb.api') || 'https://api.github.com')};
 const R = `/repos/${CFG.owner}/${CFG.repo}`;
 const WARM = 'Starlight and Stone. One amazing fact about space and Earth, every single day.';
 const SIL_MS = 1300, MAX_MS = 45000;          // auto-stop after this much quiet once you've started; hard cap
@@ -332,7 +332,7 @@ const sim = (a, b) => { const L = Math.max(a.length, b.length); return L ? 1 - l
 // SOUNDS like the line ("this moon's" -> "the smooth"), that's the recognizer's mistake, not Reid's: it counts as right.
 function scoreWords(E, heard){
   const H = words(heard), ops = align(E, H);
-  let content = 0, loose = 0, numBad = 0, extra = 0, soft = 0; const bad = new Set(), heardFor = {};
+  let content = 0, dels = 0, loose = 0, numBad = 0, extra = 0, soft = 0; const bad = new Set(), heardFor = {}, pairs = [];
   // group runs of mismatches and judge each run as a whole, by letters and by sound
   const runs = []; let cur = null;
   for (const o of ops) { if (o.t === 'ok') { cur = null; continue; } if (!cur) runs.push(cur = []); cur.push(o); }
@@ -345,7 +345,10 @@ function scoreWords(E, heard){
     const ls = eStr && hStr ? sim(eStr, hStr) : 0;                       // letters close, or sounds close and letters not far off
     const alike = ls >= 0.6 || (ls >= 0.45 && sim(skel(eStr), skel(hStr)) >= 0.75);
     if (alike || !eStr) { soft++; if (!eStr) loose += es.filter(e => e.hard).length * (hs.length ? 0 : 0.5); continue; }
-    for (const e of es) { if (e.hard) continue; if (SMALL.has(e.w)) loose += 0.5; else content++; }
+    const ce = es.filter(e => !e.hard && !SMALL.has(e.w)), hc = hs.filter(h => !SMALL.has(h));
+    loose += es.filter(e => !e.hard && SMALL.has(e.w)).length * 0.5;
+    const subs = Math.min(ce.length, hc.length); content += subs; dels += ce.length - subs;     // heard something else vs heard nothing
+    if (ce.length) pairs.push({src: ce.map(e => e.src), heard: hs.join(' ')});
     run.forEach(o => o.t !== 'ins' && !E[o.e].hard && bad.add(o.e));
     if (hs.length > es.length + 1) extra += hs.length - es.length - 1;
   }
@@ -356,14 +359,18 @@ function scoreWords(E, heard){
   if (content > Math.floor(nn / 15)) why.push('content');
   if (loose > 1 + Math.floor(E.length / 12)) why.push('small');
   if (extra > 1 + Math.floor(E.length / 15)) why.push('extra');
+  if (dels) why.push('skipped');
   if (!why.length && whole < 0.7) why.push('content');
-  return {pass: !why.length, why, err: numBad * 3 + content * 2 + loose + extra, numBad, content, extra, soft, whole, bad, heardFor, ops, n: E.length};
+  // unsure: only one or two words heard as different words, nothing skipped, every number right: maybe Reid, maybe the recognizer
+  const unsure = !!why.length && !numBad && !dels && content <= 2 && !why.includes('extra') && !why.includes('small') && whole >= 0.7;
+  return {pass: !why.length, unsure, why, err: numBad * 3 + dels * 3 + content * 2 + loose + extra, numBad, content, dels, extra, soft, whole, bad, heardFor, pairs, ops, n: E.length};
 }
 function checkWords(ln, heard){             // best of the spoken form and the caption form
   const a = scoreWords(norm(ln.say || ln.text), heard);
   if (a.pass || !ln.say || ln.say === ln.text) return a;
   const b = scoreWords(norm(ln.text), heard);
-  return b.pass ? Object.assign(b, {bad: new Set(), alt: true}) : a;
+  if (b.pass) return Object.assign(b, {bad: new Set(), alt: true});
+  return a.unsure || !b.unsure ? a : Object.assign(b, {bad: new Set(), alt: true});
 }
 
 // ---------------------------------------------------------------- audio analysis
@@ -456,13 +463,15 @@ async function relisten(buf, a, onText){
   r.onresult = e => { let s2 = ''; for (let k = 0; k < e.results.length; k++) s2 += e.results[k][0].transcript + ' '; text = s2.replace(/\s+/g, ' ').trim(); onText && onText(text); };
   r.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') err = e.error; };
   const ended = new Promise(res => { r.onend = res; });
+  const warm = new Promise(res => { r.onaudiostart = res; });
   try { r.start(dest.stream.getAudioTracks()[0]); } catch(e) { return {heard: '', err: 'start'}; }
-  await new Promise(res => setTimeout(res, 250));
-  const t0 = Math.max(0, (a.start ?? 0) - 0.25), t1 = Math.min(buf.duration, (a.end ?? buf.duration) + 0.35);
+  await Promise.race([warm, new Promise(res => setTimeout(res, 3000))]);
+  await new Promise(res => setTimeout(res, 700));                 // it misses audio that arrives before it's ready
+  const t0 = Math.max(0, (a.start ?? 0) - 0.4), t1 = Math.min(buf.duration, (a.end ?? buf.duration) + 0.35);
   await new Promise(res => { src.onended = res; src.start(0, t0, Math.max(0.2, t1 - t0)); });
-  await new Promise(res => setTimeout(res, 400));
+  await new Promise(res => setTimeout(res, 800));
   try { r.stop(); } catch(e) {}
-  await Promise.race([ended, new Promise(res => setTimeout(res, 8000))]);
+  await Promise.race([ended, new Promise(res => setTimeout(res, 10000))]);
   return {heard: text, err};
 }
 const recog = {
@@ -585,8 +594,11 @@ const shorts = () => S.lines?.shorts || [];
 const key = (sid, i) => `${S.lines.batch}|${sid}|${i}`;
 const curShort = () => shorts()[S.cur.s];
 const curLine = () => curShort()?.lines[S.cur.i];
-const lineDone = (sid, ln) => { const t = S.takes[key(sid, ln.i)]; return !!(t && t.key === ln.key); };
-const shortDone = sh => sh.lines.every(ln => lineDone(sh.id, ln));
+const takeOf = (sid, ln) => { const t = S.takes[key(sid, ln.i)]; return t && t.key === ln.key ? t : null; };
+const VERIFIED = new Set(['ok', 'confirmed', 'off']);
+const lineDone = (sid, ln) => { const t = takeOf(sid, ln); return !!t && t.check !== 'bad' && t.check !== 'unsure'; };   // recorded, nothing to fix
+const lineVerified = (sid, ln) => { const t = takeOf(sid, ln); return !!t && VERIFIED.has(t.check || 'ok'); };
+const shortDone = sh => sh.lines.every(ln => lineVerified(sh.id, ln));
 function firstOpen(){ for (let s = 0; s < shorts().length; s++) { const sh = shorts()[s]; if (S.sent[sh.id] && !S.dirty?.[sh.id]) continue;
   const i = sh.lines.findIndex(ln => !lineDone(sh.id, ln)); if (i >= 0) return {s, i}; } return null; }
 
@@ -603,7 +615,7 @@ function renderList(){
     const hk = document.createElement('div'); hk.className = 'hk'; hk.textContent = sh.hook || sh.lines[0]?.text || '';
     const dots = document.createElement('div'); dots.className = 'dots';
     sh.lines.forEach((ln, i) => { const d = document.createElement('i'); const t = S.takes[key(sh.id, ln.i)];
-      d.className = lineDone(sh.id, ln) ? 'd' : (t ? 'x' : (s === S.cur.s && i === S.cur.i ? 'c' : '')); dots.appendChild(d); });
+      d.className = lineVerified(sh.id, ln) ? 'd' : t && t.key === ln.key && t.check === 'pending' ? 'p' : (t ? 'x' : (s === S.cur.s && i === S.cur.i ? 'c' : '')); dots.appendChild(d); });
     b.append(top, hk, dots);
     b.onclick = () => { if (S.phase === 'rec') return; const i = sh.lines.findIndex(ln => !lineDone(sh.id, ln)); goto(s, i < 0 ? 0 : i); };
     L.appendChild(b);
@@ -620,7 +632,7 @@ function renderLine(said){
   $('next').textContent = nx ? 'Next: ' + (nx.say || nx.text) : 'Last line of the batch.';
   const LD = $('lineDots'); LD.textContent = '';
   sh.lines.forEach((l2, i) => { const d = document.createElement('button'); d.textContent = i + 1; d.title = l2.say || l2.text;
-    d.className = lineDone(sh.id, l2) ? 'd' : (i === S.cur.i ? 'c' : ''); d.onclick = () => { if (S.phase !== 'rec') goto(S.cur.s, i); }; LD.appendChild(d); });
+    d.className = lineVerified(sh.id, l2) ? 'd' : (i === S.cur.i ? 'c' : ''); d.onclick = () => { if (S.phase !== 'rec') goto(S.cur.s, i); }; LD.appendChild(d); });
   const t = S.takes[key(sh.id, ln.i)]; $('playBtn').disabled = !(S.last?.blob || t?.blob); chip();
   const all = Object.values(S.tries), first = all.filter(x => x === 1).length;
   $('firstTry').textContent = all.length ? `First-try passes: ${first}/${all.length}` : '';
@@ -652,11 +664,12 @@ function measBox(m){
 }
 
 // ---------------------------------------------------------------- the booth loop
-function goto(s, i){ clearTimeout(S.auto); S.cur = {s, i}; S.last = null; renderList(); renderLine();
+function goto(s, i){ clearTimeout(S.auto); S.cur = {s, i}; S.last = null; S.unsureHere = false; renderList(); renderLine();
+  if (showCheck(shorts()[s], shorts()[s].lines[i])) { $('meas').textContent = ''; return; }
   verdictBox('info', 'Read the line when the button turns square.', null, 'It stops by itself when you finish. If anything\'s off, you\'ll redo it.'); $('meas').textContent = ''; setState('Ready'); S.phase = 'ready'; }
 async function startRec(){
   if (S.phase === 'rec' || S.phase === 'checking' || !curLine()) return;
-  clearTimeout(S.auto); if (mic.ctx?.state === 'suspended') await mic.ctx.resume();
+  clearTimeout(S.auto); S.unsureHere = false; if (mic.ctx?.state === 'suspended') await mic.ctx.resume();
   S.phase = 'rec'; $('recBtn').classList.add('rec'); setState('Recording… read the line'); renderLine();
   verdictBox('info', 'Listening…', null, 'Stops by itself after you finish, or press Space.');
   take.begin(() => stopRec());
@@ -667,45 +680,98 @@ async function stopRec(){
   const blob = await take.end();
   S.tries[k] = (S.tries[k] || 0) + 1;
   let a, buf = null; try { const d = await decode(blob); buf = d.buf; a = analyze(d.x, d.sr, S.noiseDb); } catch(e) { a = {speech: false, peakDb: -100, clips: 0}; }
-  let heard = '', rerr = null;
-  if (a.speech && buf && S.srState !== 'needs' && S.srState !== 'none') {
-    setState('Checking your words…'); verdictBox('info', 'Checking your words…', null, 'Listening back to your take. The words light up as it checks them.');
-    ({heard, err: rerr} = await relisten(buf, a, t => liveColor(t)));
-  } else if (S.srState === 'needs' || S.srState === 'none') rerr = S.srState === 'needs' ? 'language-not-supported' : 'unsupported';
-  recog.err = rerr;
-  const recogOk = !!SR && !rerr;
-  const v = judge(a, ln, heard, recogOk);
-  S.last = {blob, a, heard, v};
-  if (v.words) { const raw = (ln.say || ln.text).split(/\s+/).filter(Boolean), E = norm(ln.say || ln.text);
-    const bad = new Set([...v.words.bad].map(e => E[e]?.src).filter(x => x != null)); renderLine({ok: new Set(raw.map((_, i) => i).filter(i => !bad.has(i))), bad}); }
+  const v = judge(a, ln, '', false);                              // volume, pace, pauses now; the words in the background
+  S.last = {blob, a, v, buf};
   measBox(v.m); $('playBtn').disabled = false;
-  const onlyWords = !v.pass && v.problems.every(p => p.kind === 'words');
-  if (v.pass) { await accept(false); if (!recogOk) $('verdict').appendChild(Object.assign(document.createElement('div'), {className: 'note',
-    textContent: 'Heads-up: the word check didn\'t run on this take (' + (SR_WHY[recog.err] || recog.err || 'unknown') + '), so only pace and volume were checked.'})); return; }
-  S.fails = (S.fails?.k === k ? S.fails : {k, words: 0}); if (onlyWords) S.fails.words++;
-  const box = verdictBox('bad', 'Redo this one', v.problems, 'Press Space to try again.');
-  if (!recogOk) box.appendChild(Object.assign(document.createElement('div'), {className: 'note', textContent: 'The word check didn\'t run on this take (' + (SR_WHY[recog.err] || recog.err || 'unknown') + '), so only pace and volume were checked. The mic check screen can fix it.'}));
-  if (onlyWords && S.fails.words >= 3) {
-    const b = document.createElement('button'); b.textContent = 'It was right, keep it (the checker may be mishearing a name)'; b.onclick = () => accept(true); box.appendChild(b);
-  }
+  if (v.pass) return accept(false);
+  verdictBox('bad', 'Redo this one', v.problems, 'Press Space to try again.');
   setState('Redo'); S.phase = 'verdict';
 }
+const checking = () => S.lines.practice ? (S.srState === 'local' || S.srState === 'cloud') : (S.srState === 'local' || S.srState === 'cloud');
 async function accept(override){
-  const sh = curShort(), ln = curLine(), {blob, a, heard, v} = S.last, k = key(sh.id, ln.i);
-  const rec = {blob, mime: blob.type, key: ln.key, i: ln.i, heard, words_checked: !!(SR && !recog.err), recog_error: recog.err || null, word_check: S.srState, override: !!override,
+  const sh = curShort(), ln = curLine(), {blob, a, buf} = S.last, k = key(sh.id, ln.i);
+  const old = S.takes[k];
+  const rec = {blob, mime: blob.type, key: ln.key, i: ln.i, heard: '', check: override ? 'confirmed' : (checking() ? 'pending' : 'off'),
+               words_checked: false, recog_error: checking() ? null : (S.srState === 'needs' ? 'language-not-supported' : 'unsupported'), word_check: S.srState, override: !!override,
                syl_per_s: +(syllables(ln.say || ln.text) / a.dur).toFixed(3), level_db: +a.levelDb.toFixed(2), peak_db: +a.peakDb.toFixed(2),
                speech: [+a.start.toFixed(3), +a.end.toFixed(3)], longest_pause: +a.longestPause.toFixed(2), tries: S.tries[k], at: new Date().toISOString()};
-  S.takes[k] = rec; if (!S.lines.practice) await store.put(k, rec); learn(a, syllables(ln.say || ln.text));
+  if (override && old) Object.assign(rec, {blob: old.blob, mime: old.mime, heard: old.heard, speech: old.speech, syl_per_s: old.syl_per_s, level_db: old.level_db, peak_db: old.peak_db, longest_pause: old.longest_pause});
+  S.takes[k] = rec; if (!S.lines.practice) await store.put(k, rec); if (!override) learn(a, syllables(ln.say || ln.text));
   if (S.sent[sh.id]) { S.dirty = S.dirty || {}; S.dirty[sh.id] = true; }
-  setState('Good take ✓'); verdictBox('ok', override ? 'Kept ✓' : 'Nailed it ✓', null, S.tries[k] === 1 ? 'First try.' : `Took ${S.tries[k]} tries.`);
-  renderList(); renderLine({ok: new Set((ln.say || ln.text).split(/\s+/).map((_, i) => i))});
+  if (rec.check === 'pending') { S.q.push({k, sh, ln, buf, a}); runQueue(); }
+  setState('Good take ✓');
+  verdictBox('ok', override ? 'Kept ✓' : 'Sounds good ✓', null, (rec.check === 'pending' ? 'Checking the words in the background, so keep going. ' : rec.check === 'off' ? 'The word check is off (see the mic check screen), so only volume and pace were checked. ' : '')
+    + (override ? '' : S.tries[k] === 1 ? 'First try.' : `Took ${S.tries[k]} tries.`));
+  renderList(); renderLine();
   if (shortDone(sh)) sendShort(sh);
   S.phase = 'verdict';
+  advance(1000);
+}
+function advance(ms){
   const nx = firstOpen();
-  if (!nx) { S.auto = setTimeout(() => { S.lines.practice ? verdictBox('ok', 'Practice done ✓', null, 'Your pace and volume targets are set from these takes. Your real lines arrive Monday morning.')
-    : verdictBox('ok', 'All done for this week! 🎉', null, 'Every Short is recorded. They go to Claude automatically; watch the list for "Sent to Claude ✓".'); setState('Done'); }, 900); return; }
+  if (!nx) { S.auto = setTimeout(finishMsg, 900); return; }
   S.auto = setTimeout(() => { goto(nx.s, nx.i);
-    if (S.handsFree) { setState('Next line in a moment…'); S.auto = setTimeout(() => { if (S.phase === 'ready') startRec(); }, 1400); } }, 1000);
+    if (S.handsFree && !takeOf(curShort().id, curLine())) { setState('Next line in a moment…'); S.auto = setTimeout(() => { if (S.phase === 'ready') startRec(); }, 1400); } }, ms);
+}
+function finishMsg(){
+  if (S.phase === 'rec' || firstOpen()) return;
+  const waiting = shorts().some(sh => sh.lines.some(ln => takeOf(sh.id, ln)?.check === 'pending'));
+  S.phase = 'done';
+  if (waiting) { setState('Finishing the word checks…'); return verdictBox('info', 'All recorded ✓', null, 'Finishing the word checks on your last takes. If one needs a redo, I\'ll bring you straight to it.'); }
+  setState('Done');
+  S.lines.practice ? verdictBox('ok', 'Practice done ✓', null, 'Your pace and volume targets are set from these takes. Your real lines arrive Monday morning.')
+    : verdictBox('ok', 'All done! 🎉', null, 'Every Short is recorded and checked. They go to Claude automatically: watch the list for "Sent to Claude ✓".');
+}
+// ---- the word-check queue: one take at a time, in the background
+S.q = []; S.qBusy = false;
+async function runQueue(){
+  if (S.qBusy) return; S.qBusy = true;
+  while (S.q.length) {
+    const j = S.q.shift(), t = S.takes[j.k]; if (!t || t.check !== 'pending') continue;
+    const isCur = () => curShort()?.id === j.sh.id && curLine()?.i === j.ln.i && S.phase !== 'rec';
+    const res = await relisten(j.buf, j.a, txt => { if (isCur()) liveColor(txt); });
+    if (S.takes[j.k] !== t) continue;                              // re-recorded meanwhile
+    t.heard = res.heard;
+    if (res.err) { t.check = 'off'; t.recog_error = res.err; }
+    else { const w = checkWords(j.ln, res.heard); t.words_checked = true; t.word_score = +w.whole.toFixed(3);
+      t.check = w.pass ? 'ok' : w.unsure ? 'unsure' : 'bad'; t.why = w.why; }
+    if (!S.lines.practice) await store.put(j.k, t);
+    renderList(); if (isCur()) renderLine();
+    if (t.check === 'bad' || t.check === 'unsure') {
+      const s = shorts().indexOf(j.sh);
+      const here = curShort()?.id === j.sh.id && curLine()?.i === j.ln.i;
+      if ((S.phase === 'done' || here) && S.phase !== 'rec' && S.phase !== 'checking') goto(s, j.ln.i);   // don't yank you off the line you're on
+      else toast(`Short ${s + 1}, line ${j.ln.i + 1} needs a look. I'll bring you back to it next.`, 6000);
+    }
+    if (shortDone(j.sh)) sendShort(j.sh);
+    if (S.phase === 'done') finishMsg();
+  }
+  S.qBusy = false;
+}
+// what the word check thought of a recorded line, shown when you land on it
+function showCheck(sh, ln){
+  const t = takeOf(sh.id, ln); if (!t || (t.check !== 'bad' && t.check !== 'unsure')) return false;
+  const E = norm(ln.say || ln.text), w = checkWords(ln, t.heard), raw = (ln.say || ln.text).split(/\s+/).filter(Boolean);
+  const bad = new Set([...w.bad].map(e => E[e]?.src).filter(x => x != null));
+  renderLine({ok: new Set(raw.map((_, i) => i).filter(i => !bad.has(i))), bad});
+  if (t.check === 'bad') {
+    const why = w.why.includes('number') ? 'A number didn\'t match. Numbers have to be exact.' : w.why.includes('skipped') ? 'A word was missing.' : 'The words didn\'t match the line.';
+    verdictBox('bad', 'Redo this one', [{why, tip: t.heard ? `The word check heard: "${t.heard}"` : 'The word check couldn\'t make out any words.'}], 'Press Space to record it again.');
+    setState('Redo'); S.phase = 'verdict'; return true;
+  }
+  const words = [...bad].sort((a, b) => a - b).map(i => raw[i].replace(/[^\w'’-]/g, '')).join(', ');
+  const box = verdictBox('bad', 'Did you say it right?', [{why: `I might have misheard "${words}".`, tip: `The word check heard: "${t.heard}". Play it back if you're not sure.`}]);
+  const row = document.createElement('div'); row.className = 'ctl';
+  const keep = document.createElement('button'); keep.className = 'primary'; keep.textContent = 'Yes, keep it (Enter)'; keep.onclick = () => keepUnsure();
+  const redo = document.createElement('button'); redo.textContent = 'Redo it (Space)'; redo.onclick = () => startRec();
+  row.append(keep, redo); box.appendChild(row); setState('Your call'); S.phase = 'verdict'; S.unsureHere = true; return true;
+}
+async function keepUnsure(){
+  const sh = curShort(), ln = curLine(), t = takeOf(sh.id, ln); if (!t || t.check !== 'unsure') return;
+  t.check = 'confirmed'; t.override = true; S.unsureHere = false; if (!S.lines.practice) await store.put(key(sh.id, ln.i), t);
+  verdictBox('ok', 'Kept ✓', null, ''); setState('Good take ✓'); renderList(); renderLine();
+  if (shortDone(sh)) sendShort(sh);
+  advance(700);
 }
 async function sendShort(sh){
   if (S.lines.practice) { toast('Practice take kept here only. Nothing was sent.'); return; }
@@ -840,6 +906,7 @@ document.addEventListener('keydown', e => {
     if (studio) { S.phase === 'rec' ? stopRec() : (S.phase === 'ready' || S.phase === 'verdict') && startRec(); }
     else if (check && !$('warm').classList.contains('hide')) warmUp(); }
   else if (e.key === 'p' || e.key === 'P') { if (studio) playBack(); }
+  else if (e.key === 'Enter') { if (studio && S.unsureHere) { e.preventDefault(); keepUnsure(); } }
   else if (e.key === 'Escape') { clearTimeout(S.auto); if (S.phase === 'rec') stopRec(); setState('Paused'); }
 });
 window.addEventListener('beforeunload', e => { if (Object.keys(S.sending || {}).length) { e.preventDefault(); e.returnValue = ''; } });
