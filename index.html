@@ -177,7 +177,7 @@ a{color:var(--gold)}
 {
 // ---------------------------------------------------------------- config
 const CFG = {owner: 'reidnix', repo: 'science-channel', linesPath: 'channel/voice_lines.json', linesRef: 'main',
-             branch: 'voice', version: '2.0', api: (lsGet('vb.api') || 'https://api.github.com')};
+             branch: 'voice', version: '2.1', api: (lsGet('vb.api') || 'https://api.github.com')};
 const R = `/repos/${CFG.owner}/${CFG.repo}`;
 const WARM = 'Starlight and Stone. One amazing fact about space and Earth, every single day.';
 const SIL_MS = 1300, MAX_MS = 45000;          // auto-stop after this much quiet once you've started; hard cap
@@ -913,6 +913,9 @@ function renderClone(){
   if (!S.voiceId) {
     p('Next: read 15 short lines (about 2 minutes) with the same checks as before. The clone learns from them, so read like a real Short: clear, steady and upbeat.');
     row(btn('Record my voice sample', () => { S.lines = sampleBatch(); S.sent = {}; S.takes = {}; S.tries = {}; openBatch(); }, true));
+    xi('/v1/voices').then(r => { const mine = (r.voices || []).filter(v => v.category === 'cloned' || v.category === 'professional');
+      if (!mine.length) return; p('Or use a clone you already made on the ElevenLabs site:', 'note');
+      row(...mine.slice(0, 4).map(v => btn(`Use "${v.name}"`, () => { S.voiceId = v.voice_id; lsSet('vb.voiceId', v.voice_id); toast(`Using "${v.name}" ✓`); renderClone(); }))); }).catch(() => {});
     credits().then(c => c && p(`ElevenLabs credits left this month: ${c.left.toLocaleString()} of ${c.limit.toLocaleString()}.`, 'note'));
     return;
   }
