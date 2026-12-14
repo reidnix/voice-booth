@@ -89,6 +89,12 @@ a{color:var(--gold)}
     <div class="row hide" id="checkDone" style="margin-top:18px"><button id="goBtn" class="primary">Start recording the lines</button></div>
   </section>
 
+  <section id="clone" class="card hide" style="margin-bottom:20px">
+    <h2>Your voice clone</h2>
+    <div id="cloneBody"></div>
+    <p class="note" id="cloneStatus"></p>
+  </section>
+
   <section id="empty" class="card hide">
     <h2 id="emptyTitle">No lines yet</h2>
     <p id="emptyText">Claude writes this week's lines on Monday morning. Come back then.</p>
@@ -160,7 +166,7 @@ a{color:var(--gold)}
 
   <section id="settings" class="card hide" style="margin-top:20px">
     <h2>Settings</h2>
-    <div class="row" style="margin:10px 0"><button id="recheckBtn">Redo the mic check</button><button id="resetBase">Reset my pace and volume targets</button><button id="forgetTok">Remove the GitHub key</button></div>
+    <div class="row" style="margin:10px 0"><button id="recheckBtn">Redo the mic check</button><button id="resetBase">Reset my pace and volume targets</button><button id="forgetTok">Remove the GitHub key</button><button id="forgetXi">Remove the ElevenLabs key</button></div>
     <p class="note" id="baseInfo"></p>
     <p class="note">Booth version <span id="ver"></span>. Recordings save in this browser until they're sent, so you can close the page and come back.</p>
   </section>
@@ -171,7 +177,7 @@ a{color:var(--gold)}
 {
 // ---------------------------------------------------------------- config
 const CFG = {owner: 'reidnix', repo: 'science-channel', linesPath: 'channel/voice_lines.json', linesRef: 'main',
-             branch: 'voice', version: '1.4', api: (lsGet('vb.api') || 'https://api.github.com')};
+             branch: 'voice', version: '2.0', api: (lsGet('vb.api') || 'https://api.github.com')};
 const R = `/repos/${CFG.owner}/${CFG.repo}`;
 const WARM = 'Starlight and Stone. One amazing fact about space and Earth, every single day.';
 const SIL_MS = 1300, MAX_MS = 45000;          // auto-stop after this much quiet once you've started; hard cap
@@ -456,7 +462,7 @@ function chip(){ const c = $('srChip'); if (!c) return; c.textContent = S.srStat
 // the same mic, instead of racing the live voice (which missed the start or got cut off on Reid's PC).
 async function relisten(buf, a, onText){
   if (!SR) return {heard: '', err: 'unsupported'};
-  const ctx = mic.ctx, dest = ctx.createMediaStreamDestination(), src = ctx.createBufferSource(); src.buffer = buf; src.connect(dest);
+  const ctx = actx(), dest = ctx.createMediaStreamDestination(), src = ctx.createBufferSource(); src.buffer = buf; src.connect(dest);
   const r = new SR(); r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
   if (S.srLocal) { try { r.processLocally = true; } catch(e) {} }
   let text = '', err = null;
@@ -584,7 +590,8 @@ const take = {rec: null, chunks: [], t0: 0, timer: null, vad: null,
     const blob = await new Promise(res => { r.onstop = () => res(new Blob(this.chunks, {type: r.mimeType || 'audio/webm'})); r.state !== 'inactive' ? r.stop() : r.onstop(); });
     this.rec = null; return blob; },
 };
-async function decode(blob){ const buf = await mic.ctx.decodeAudioData(await blob.arrayBuffer());
+const actx = () => mic.ctx || (S.ac ||= new AudioContext());
+async function decode(blob){ const buf = await actx().decodeAudioData(await blob.arrayBuffer());
   let x = buf.getChannelData(0), be = -1;                       // the loudest channel (a mixer may use just one side)
   for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); let e = 0; for (let i = 0; i < d.length; i += 16) e += d[i] * d[i]; if (e > be) { be = e; x = d; } }
   return {x, sr: buf.sampleRate, buf}; }
@@ -609,7 +616,7 @@ function renderList(){
     const b = document.createElement('button'); b.className = 'sh' + (s === S.cur.s ? ' on' : '');
     const done = sh.lines.filter(ln => lineDone(sh.id, ln)).length, sent = S.sent[sh.id] && !S.dirty?.[sh.id];
     const top = document.createElement('div'); top.className = 'top';
-    const a = document.createElement('span'); a.textContent = S.lines.practice ? 'Practice' : `Short ${s + 1} · ${fmtDay(sh.date)}`;
+    const a = document.createElement('span'); a.textContent = S.lines.sample ? 'Voice sample' : S.lines.practice ? 'Practice' : `Short ${s + 1} · ${fmtDay(sh.date)}`;
     const st = document.createElement('span'); st.textContent = S.lines.practice ? `${done}/${sh.lines.length}` : sent ? 'Sent to Claude ✓' : S.sending?.[sh.id] ? 'Sending…' : `${done}/${sh.lines.length}`; if (sent) st.className = 'sent';
     top.append(a, st);
     const hk = document.createElement('div'); hk.className = 'hk'; hk.textContent = sh.hook || sh.lines[0]?.text || '';
@@ -719,6 +726,8 @@ function finishMsg(){
   S.phase = 'done';
   if (waiting) { setState('Finishing the word checks…'); return verdictBox('info', 'All recorded ✓', null, 'Finishing the word checks on your last takes. If one needs a redo, I\'ll bring you straight to it.'); }
   setState('Done');
+  if (S.lines.sample) { const b = verdictBox('ok', 'Voice sample done ✓', null, 'Every line passed. Now make the clone from it.');
+    const btn = document.createElement('button'); btn.className = 'primary'; btn.textContent = 'Create my voice clone'; btn.onclick = createClone; b.appendChild(btn); return; }
   S.lines.practice ? verdictBox('ok', 'Practice done ✓', null, 'Your pace and volume targets are set from these takes. Your real lines arrive Monday morning.')
     : verdictBox('ok', 'All done! 🎉', null, 'Every Short is recorded and checked. They go to Claude automatically: watch the list for "Sent to Claude ✓".');
 }
@@ -729,6 +738,7 @@ async function runQueue(){
   while (S.q.length) {
     const j = S.q.shift(), t = S.takes[j.k]; if (!t || t.check !== 'pending') continue;
     const isCur = () => curShort()?.id === j.sh.id && curLine()?.i === j.ln.i && S.phase !== 'rec';
+    window.__vbChecking = j.ln.say || j.ln.text;
     const res = await relisten(j.buf, j.a, txt => { if (isCur()) liveColor(txt); });
     if (S.takes[j.k] !== t) continue;                              // re-recorded meanwhile
     t.heard = res.heard;
@@ -736,7 +746,9 @@ async function runQueue(){
     else { const w = checkWords(j.ln, res.heard); t.words_checked = true; t.word_score = +w.whole.toFixed(3);
       t.check = w.pass ? 'ok' : w.unsure ? 'unsure' : 'bad'; t.why = w.why; }
     if (!S.lines.practice) await store.put(j.k, t);
-    renderList(); if (isCur()) renderLine();
+    renderList(); if (isCur()) renderLine(); renderCloneStatus();
+    if (t.source === 'clone' && t.attempt < 3 && (t.check === 'bad' || (t.check === 'unsure' && t.attempt < 2))) {   // remake it, don't ask
+      makeLine(j.sh, j.ln, t.attempt + 1).catch(e => cloneStop(e)); continue; }
     if (t.check === 'bad' || t.check === 'unsure') {
       const s = shorts().indexOf(j.sh);
       const here = curShort()?.id === j.sh.id && curLine()?.i === j.ln.i;
@@ -754,6 +766,15 @@ function showCheck(sh, ln){
   const E = norm(ln.say || ln.text), w = checkWords(ln, t.heard), raw = (ln.say || ln.text).split(/\s+/).filter(Boolean);
   const bad = new Set([...w.bad].map(e => E[e]?.src).filter(x => x != null));
   renderLine({ok: new Set(raw.map((_, i) => i).filter(i => !bad.has(i))), bad});
+  if (t.source === 'clone') {
+    const box = verdictBox('bad', t.check === 'bad' ? 'The clone got this line wrong 3 times' : 'Does this one sound right?',
+      [{why: t.check === 'bad' ? 'The word check heard something different each time.' : 'The word check might have misheard a word or two.', tip: `It heard: "${t.heard}". Play it back to check.`}]);
+    const row = document.createElement('div'); row.className = 'ctl';
+    if (t.check === 'unsure') { const keep = document.createElement('button'); keep.className = 'primary'; keep.textContent = 'Sounds right, keep it (Enter)'; keep.onclick = () => keepUnsure(); row.appendChild(keep); }
+    const again = document.createElement('button'); again.textContent = 'Make it again'; again.onclick = () => makeLine(sh, ln, 1).catch(e => cloneStop(e));
+    const rec = document.createElement('button'); rec.textContent = 'Record it myself (Space)'; rec.onclick = () => startRec();
+    row.append(again, rec); box.appendChild(row); setState('Your call'); S.phase = 'verdict'; S.unsureHere = t.check === 'unsure'; return true;
+  }
   if (t.check === 'bad') {
     const why = w.why.includes('number') ? 'A number didn\'t match. Numbers have to be exact.' : w.why.includes('skipped') ? 'A word was missing.' : 'The words didn\'t match the line.';
     verdictBox('bad', 'Redo this one', [{why, tip: t.heard ? `The word check heard: "${t.heard}"` : 'The word check couldn\'t make out any words.'}], 'Press Space to record it again.');
@@ -779,7 +800,7 @@ async function sendShort(sh){
   try {
     const dir = `${S.lines.batch}/${sh.id}`, files = [], lines = [];
     for (const ln of sh.lines) { const t = S.takes[key(sh.id, ln.i)];
-      const ext = /mp4/.test(t.mime) ? 'm4a' : /ogg/.test(t.mime) ? 'ogg' : 'webm';
+      const ext = /mpeg|mp3/.test(t.mime) ? 'mp3' : /wav/.test(t.mime) ? 'wav' : /mp4/.test(t.mime) ? 'm4a' : /ogg/.test(t.mime) ? 'ogg' : 'webm';
       files.push({path: `${dir}/v${ln.i}.${ext}`, b64: await b64blob(t.blob)});
       const {blob, ...meta} = t; lines.push({...meta, file: `v${ln.i}.${ext}`, text: ln.text, say: ln.say || ln.text}); }
     const manifest = {booth: CFG.version, batch: S.lines.batch, short: sh.id, sent_at: new Date().toISOString(), mic: mic.label, lines};
@@ -792,6 +813,120 @@ async function sendShort(sh){
 }
 function playBack(){ const ln = curLine(); const b = S.last?.blob || S.takes[key(curShort().id, ln.i)]?.blob; if (!b) return;
   const a = new Audio(URL.createObjectURL(b)); a.play().catch(() => {}); a.onended = () => URL.revokeObjectURL(a.src); }
+
+// ---------------------------------------------------------------- voice clone (ElevenLabs)
+// The key, like the GitHub key, stays in this browser. The clone is made from the voice sample; each line is made in it,
+// then checked exactly like a recording (sound, then the listen-back word check). A line that fails is remade (up to 3
+// tries); one the word check is unsure about twice is Reid's call. Finished Shorts go to GitHub like recordings.
+const XI = lsGet('vb.xiapi') || 'https://api.elevenlabs.io', XI_MODEL = 'eleven_multilingual_v2';
+S.xi = lsGet('vb.xi'); S.voiceId = lsGet('vb.voiceId'); S.cloneSpeed = +(lsGet('vb.cloneSpeed') || 1.1);
+async function xi(path, opt = {}){
+  const r = await fetch(XI + path, {method: opt.method || 'GET', headers: Object.assign({'xi-api-key': S.xi}, opt.headers || {}), body: opt.body});
+  if (!r.ok) { const t = await r.text().catch(() => ''); let m = t; try { const j = JSON.parse(t); m = j.detail?.message || j.detail?.status || JSON.stringify(j.detail || j); } catch(e) {}
+    const e = new Error(`ElevenLabs said ${r.status}: ${String(m).slice(0, 220)}`); e.status = r.status; throw e; }
+  return opt.blob ? r.blob() : r.json();
+}
+async function credits(){ try { const s = await xi('/v1/user/subscription'); return {left: s.character_limit - s.character_count, limit: s.character_limit}; } catch(e) { return null; } }
+async function tts(text, prev, next, attempt){
+  const body = {text, model_id: XI_MODEL, previous_text: prev || undefined, next_text: next || undefined, seed: Math.floor(Math.random() * 4e9),
+                voice_settings: {stability: 0.5, similarity_boost: 0.85, style: 0, use_speaker_boost: true, speed: S.cloneSpeed}};
+  try { return await xi(`/v1/text-to-speech/${S.voiceId}?output_format=mp3_44100_128`, {method: 'POST', headers: {'Content-Type': 'application/json', Accept: 'audio/mpeg'}, body: JSON.stringify(body), blob: true}); }
+  catch(e) { if (e.status === 422 && body.voice_settings.speed !== 1) { delete body.voice_settings.speed;          // older accounts: no speed setting
+      return xi(`/v1/text-to-speech/${S.voiceId}?output_format=mp3_44100_128`, {method: 'POST', headers: {'Content-Type': 'application/json', Accept: 'audio/mpeg'}, body: JSON.stringify(body), blob: true}); } throw e; }
+}
+function wavBlob(parts, sr){
+  const n = parts.reduce((m, p) => m + p.length, 0), x = new Float32Array(n); let o = 0; for (const p of parts) { x.set(p, o); o += p.length; }
+  let pk = 0; for (const v of x) pk = Math.max(pk, Math.abs(v)); const g = pk > 0 ? 0.7 / pk : 1;      // peak at about -3 dB
+  const b = new DataView(new ArrayBuffer(44 + n * 2)); const w = (i, t) => [...t].forEach((c, k) => b.setUint8(i + k, c.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, sr, true); b.setUint32(28, sr * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x[i] * g)) * 32767, true);
+  return new Blob([b], {type: 'audio/wav'});
+}
+async function createClone(){
+  const sh = S.lines.shorts[0], takes = sh.lines.map(ln => S.takes[key(sh.id, ln.i)]).filter(Boolean);
+  if (!takes.length || takes.length < sh.lines.length) return toast('Finish the voice sample first.');
+  setState('Making your clone…'); verdictBox('info', 'Making your voice clone…', null, 'Uploading your sample to ElevenLabs. This takes a few seconds.');
+  try {
+    const fd = new FormData(); fd.append('name', 'Reid · Starlight & Stone'); fd.append('remove_background_noise', 'false');
+    fd.append('description', "Reid's own voice, recorded in the Voice Booth for the Starlight & Stone Shorts");
+    let parts = [], secs = 0, n = 0, sr = 48000;
+    const flush = () => { if (parts.length) fd.append('files', wavBlob(parts, sr), `reid-sample-${++n}.wav`); parts = []; secs = 0; };
+    for (const t of takes) { const d = await decode(t.blob); sr = d.sr;
+      const a0 = Math.max(0, Math.floor((t.speech[0] - 0.15) * sr)), a1 = Math.min(d.x.length, Math.ceil((t.speech[1] + 0.2) * sr));
+      parts.push(d.x.slice(a0, a1), new Float32Array(Math.round(0.35 * sr))); secs += (a1 - a0) / sr; if (secs > 40) flush(); }
+    flush();
+    const r = await xi('/v1/voices/add', {method: 'POST', body: fd});
+    S.voiceId = r.voice_id; lsSet('vb.voiceId', S.voiceId);
+    verdictBox('ok', 'Your voice clone is ready ✓', null, r.requires_verification ? 'ElevenLabs wants you to verify the voice on their site before it can be used.' : 'Click "Hear my clone" above to listen.');
+    setState('Done'); renderClone();
+  } catch(e) { verdictBox('bad', 'Couldn\'t make the clone', [{why: e.message, tip: e.status === 401 ? 'Check the ElevenLabs key.' : e.status === 403 ? 'Voice cloning needs the Starter plan or higher.' : 'Try again in a minute.'}]); setState('Stopped'); }
+}
+async function makeLine(sh, ln, attempt){
+  const k = key(sh.id, ln.i), i = sh.lines.indexOf(ln), say = l => l && (l.say || l.text);
+  S.making = (S.making || 0) + 1; renderCloneStatus(`Making Short ${shorts().indexOf(sh) + 1}, line ${ln.i + 1}${attempt > 1 ? ` (try ${attempt})` : ''}…`);
+  try {
+    const blob = await tts(say(ln), say(sh.lines[i - 1]), say(sh.lines[i + 1]), attempt);
+    const d = await decode(blob), a = analyze(d.x, d.sr, null);
+    if ((!a.speech || a.longestPause > 1.1 || a.clips > 24) && attempt < 3) { S.making--; return makeLine(sh, ln, attempt + 1); }
+    const rec = {blob, mime: blob.type || 'audio/mpeg', key: ln.key, i: ln.i, heard: '', check: checking() ? 'pending' : 'off', source: 'clone', voice_id: S.voiceId, model: XI_MODEL,
+                 speed: S.cloneSpeed, attempt, words_checked: false, recog_error: null, word_check: S.srState, override: false,
+                 syl_per_s: a.speech ? +(syllables(say(ln)) / a.dur).toFixed(3) : null, level_db: a.speech ? +a.levelDb.toFixed(2) : null, peak_db: +a.peakDb.toFixed(2),
+                 speech: a.speech ? [+a.start.toFixed(3), +a.end.toFixed(3)] : [0, d.x.length / d.sr], longest_pause: a.speech ? +a.longestPause.toFixed(2) : null, tries: attempt, at: new Date().toISOString()};
+    S.takes[k] = rec; if (!S.lines.practice) await store.put(k, rec);
+    if (S.sent[sh.id]) { S.dirty = S.dirty || {}; S.dirty[sh.id] = true; }
+    if (rec.check === 'pending') { S.q.push({k, sh, ln, buf: d.buf, a}); runQueue(); }
+    else if (shortDone(sh)) sendShort(sh);
+    renderList(); if (curShort()?.id === sh.id && curLine()?.i === ln.i && S.phase !== 'rec') { renderLine(); verdictBox('info', 'Made in your voice ✓', null, 'Checking the words in the background.'); }
+  } finally { S.making--; renderCloneStatus(); }
+}
+function cloneStop(e){ S.cloneStopped = e.message; renderCloneStatus(); toast('Clone stopped: ' + e.message, 9000); }
+async function makeAll(){
+  if (S.makingAll) return; S.makingAll = true; S.cloneStopped = null;
+  const todo = []; for (const sh of shorts()) { if (S.sent[sh.id] && !S.dirty?.[sh.id]) continue; for (const ln of sh.lines) if (!lineDone(sh.id, ln)) todo.push({sh, ln}); }
+  const need = todo.reduce((n, j) => n + (j.ln.say || j.ln.text).length, 0), c = await credits();
+  if (c && c.left < need * 1.2) { S.makingAll = false; return cloneStop(new Error(`not enough ElevenLabs credits: ${c.left.toLocaleString()} left, these lines need about ${Math.ceil(need * 1.2).toLocaleString()} with redos`)); }
+  if ($('studio').classList.contains('hide')) startStudio();
+  for (const j of todo) { if (S.cloneStopped) break; try { await makeLine(j.sh, j.ln, 1); } catch(e) { cloneStop(e); break; } }
+  S.makingAll = false; renderCloneStatus();
+}
+function renderCloneStatus(msg){
+  const el = $('cloneStatus'); if (!el) return;
+  if (S.cloneStopped) { el.textContent = 'Stopped: ' + S.cloneStopped; el.className = 'err'; return; }
+  const all = shorts().flatMap(sh => sh.lines.map(ln => takeOf(sh.id, ln))).filter(Boolean), clone = all.filter(t => t.source === 'clone');
+  const checkingN = clone.filter(t => t.check === 'pending').length, okN = clone.filter(t => VERIFIED.has(t.check)).length;
+  el.className = 'note';
+  el.textContent = msg ? msg + (clone.length ? ` · ${okN} checked ✓, ${checkingN} being checked` : '') : clone.length ? `${okN} of ${clone.length} made lines checked ✓${checkingN ? `, ${checkingN} being checked` : ''}. Keep this page open until the Shorts say "Sent to Claude".` : '';
+}
+function renderClone(){
+  const box = $('cloneBody'); if (!box) return; box.textContent = ''; show('clone', !!S.token);
+  const p = (t, cls) => { const e = document.createElement('p'); e.textContent = t; if (cls) e.className = cls; box.appendChild(e); return e; };
+  const btn = (t, f, primary) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; if (primary) b.className = 'primary'; return b; };
+  const row = (...els) => { const r = document.createElement('div'); r.className = 'row'; r.append(...els); box.appendChild(r); return r; };
+  if (!S.xi) {
+    p('Paste your ElevenLabs API key (from ElevenLabs: Developers, API Keys). It stays in this browser, like the GitHub key.');
+    const inp = document.createElement('input'); inp.type = 'password'; inp.placeholder = 'sk_…'; inp.autocomplete = 'off';
+    row(inp, btn('Save key', async () => { const k = inp.value.trim(); if (k.length < 20) return toast('That doesn\'t look like an ElevenLabs key.');
+      S.xi = k; const c = await credits(); if (!c) { S.xi = null; return toast('ElevenLabs didn\'t accept that key.'); } lsSet('vb.xi', k); inp.value = ''; toast('ElevenLabs key saved ✓'); renderClone(); }, true));
+    return;
+  }
+  if (!S.voiceId) {
+    p('Next: read 15 short lines (about 2 minutes) with the same checks as before. The clone learns from them, so read like a real Short: clear, steady and upbeat.');
+    row(btn('Record my voice sample', () => { S.lines = sampleBatch(); S.sent = {}; S.takes = {}; S.tries = {}; openBatch(); }, true));
+    credits().then(c => c && p(`ElevenLabs credits left this month: ${c.left.toLocaleString()} of ${c.limit.toLocaleString()}.`, 'note'));
+    return;
+  }
+  p('Your voice clone is ready ✓');
+  const sp = document.createElement('select'); [['1.0', 'Normal speed'], ['1.1', 'A bit faster (keeps Shorts short)'], ['1.2', 'Faster']].forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; if (+v === S.cloneSpeed) o.selected = true; sp.appendChild(o); });
+  sp.onchange = () => { S.cloneSpeed = +sp.value; lsSet('vb.cloneSpeed', sp.value); };
+  const real = S.lines && !S.lines.practice && shorts().length;
+  row(...[real ? btn('Make my lines in my voice', makeAll, true) : null, btn('Hear my clone', async () => {
+    try { const b = await tts('Hey, this is Starlight and Stone: one amazing fact about space and Earth, every single day.'); const a = new Audio(URL.createObjectURL(b)); a.play(); } catch(e) { toast(e.message, 8000); } }),
+    sp, btn('Remake the clone', () => { if (S.voiceId) { lsSet('vb.voiceId', null); S.voiceId = null; renderClone(); } })].filter(Boolean));
+  if (!real) p('When this week\'s lines are ready (Monday morning), a "Make my lines in my voice" button shows up here.', 'note');
+  credits().then(c => c && p(`ElevenLabs credits left this month: ${c.left.toLocaleString()} of ${c.limit.toLocaleString()}. A week of Shorts uses about 4,000 to 5,500.`, 'note'));
+  renderCloneStatus();
+}
 
 // ---------------------------------------------------------------- mic check
 async function roomCheck(){
@@ -831,7 +966,7 @@ async function loadAll(){
     if (e.status === 404) {
       let canSee = true; try { await gh(R); } catch(e2) { canSee = !(e2.status === 404 || e2.status === 403); }
       if (!canSee) { $('tokMsg').textContent = 'Your key works, but it can\'t see the science-channel repo. Make a new key and pick science-channel under "Only select repositories".'; $('tokMsg').className = 'err'; return showSetup(); }
-      $('batchInfo').textContent = 'No lines yet'; $('emptyTitle').textContent = 'You\'re all set up ✓';
+      renderClone(); $('batchInfo').textContent = 'No lines yet'; $('emptyTitle').textContent = 'You\'re all set up ✓';
       $('emptyText').textContent = 'Your key works. This week\'s lines aren\'t ready yet: Claude writes them Monday morning. Want to try the booth now? Practice with three sample lines (nothing gets sent).';
       return show('empty', true); }
     const blocked = e instanceof TypeError;
@@ -847,9 +982,27 @@ const PRACTICE = {batch: 'practice', practice: true, due: null, shorts: [{id: 'p
   {i: 0, text: "Earth's core is about as hot as the surface of the Sun.", say: "Earth's core is about as hot as the surface of the Sun.", key: 'p0'},
   {i: 1, text: 'A day on Venus lasts longer than its whole year.', say: 'A day on Venus lasts longer than its whole year.', key: 'p1'},
   {i: 2, text: "The top of Mount Everest is rock that formed on the sea floor.", say: "The top of Mount Everest is rock that formed on the sea floor.", key: 'p2'}]}]};
+// The voice sample the clone learns from: about 2 minutes, read like a Short, with the same checks as everything else.
+const SAMPLE_TEXT = ["Welcome back to Starlight and Stone, where every day brings one amazing fact about space and Earth.",
+  "Did you know that a day on Venus lasts longer than its whole year?",
+  "The deepest hole ever dug goes more than twelve kilometers into the ground.",
+  "Jupiter is so big that more than a thousand Earths could fit inside it.",
+  "Lightning is about five times hotter than the surface of the Sun.",
+  "So why doesn't the Moon just fall down onto the Earth?",
+  "Every second, the Sun turns millions of tons of matter into pure energy.",
+  "Some rocks in Canada are more than four billion years old.",
+  "Here's the wild part: the inner core is solid, even though it's incredibly hot.",
+  "If you could drive a car straight up, you'd reach space in about an hour.",
+  "Volcanoes don't just build mountains. They can build entire islands.",
+  "Neutron stars are so dense that a teaspoon would weigh billions of tons.",
+  "Wait, what? There are more trees on Earth than stars in our galaxy.",
+  "Mount Everest grows a few millimeters taller every single year.",
+  "That's it for today. See you tomorrow for another amazing fact."];
+const sampleBatch = () => ({batch: 'sample', practice: true, sample: true, due: null, shorts: [{id: 'v1', date: null, hook: 'Voice sample for your clone: read naturally, like a Short',
+  lines: SAMPLE_TEXT.slice(0, window.__vbSampleCount || SAMPLE_TEXT.length).map((t, i) => ({i, text: t, say: t, key: 'v' + i}))}]});
 async function openBatch(){
-  show('empty', false);
-  if (S.lines.practice) { $('batchInfo').textContent = 'Practice run · nothing is sent'; }
+  show('empty', false); renderClone();
+  if (S.lines.practice) { $('batchInfo').textContent = S.lines.sample ? 'Voice sample for your clone · stays on this PC until you make the clone' : 'Practice run · nothing is sent'; }
   else {
   const due = new Date(S.lines.due);
   $('batchInfo').innerHTML = ''; $('batchInfo').append(`Batch ${S.lines.batch.split('-')[0]} · ${S.lines.shorts.length} Shorts · `);
@@ -897,6 +1050,7 @@ $('gearBtn').onclick = () => { const on = $('settings').classList.contains('hide
   $('baseInfo').textContent = T.n ? `Your usual pace and volume (${T.level.toFixed(1)} dB) come from your last ${T.n} good takes.` : 'Your usual pace and volume come from the warm-up until you have a few good takes.'; if (on) $('settings').scrollIntoView({behavior: 'smooth'}); };
 $('recheckBtn').onclick = () => { show('studio', false); show('checkDone', false); show('check', true); show('settings', false); };
 $('resetBase').onclick = () => { jset('vb.base2', {pace: [], level: []}); toast('Targets reset. They\'ll learn from your next good takes.'); };
+$('forgetXi').onclick = () => { lsSet('vb.xi', null); S.xi = null; toast('ElevenLabs key removed.'); renderClone(); };
 $('forgetTok').onclick = () => { lsSet('vb.token', null); S.token = null; toast('Key removed.'); showSetup(); };
 $('ver').textContent = CFG.version;
 document.addEventListener('keydown', e => {
