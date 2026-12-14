@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Booth · Starlight &amp; Stone</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+:root{--bg:#0b1020;--panel:#131a30;--line:#222b4a;--ink:#eef1fb;--mute:#97a0c0;--gold:#ffd25a;--ok:#5fe3a1;--bad:#ff6b6b;--warn:#ffb454;--stone:#8b93a8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Atkinson Hyperlegible",system-ui,"Segoe UI",sans-serif;min-height:100vh;overflow-x:clip}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:10px 16px;min-height:44px}
+button:hover{border-color:#3a4775}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button.primary{background:var(--gold);color:#1b1600;border-color:var(--gold);font-weight:700}
+button[disabled]{opacity:.45;cursor:default}
+kbd{font:13px/1 ui-monospace,Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:2px 5px;color:var(--mute)}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:14px clamp(16px,3vw,32px);border-bottom:1px solid var(--line);background:linear-gradient(#0e1530,var(--bg))}
+header h1{font-size:20px;margin:0;letter-spacing:.2px}header h1 b{color:var(--gold)}
+#batchInfo{color:var(--mute);font-size:15px}
+#due{color:var(--gold)}
+.hdr-right{margin-left:auto;display:flex;gap:10px;align-items:center}
+#miniMeter{width:90px;height:8px;border-radius:4px;background:#1c2442;overflow:hidden}#miniMeter i{display:block;height:100%;width:0;background:var(--ok)}
+</style>
+<header>
+  <h1><b>★</b> Starlight &amp; Stone · Voice booth</h1>
+  <div id="batchInfo">Loading this week's lines…</div>
+  <div class="hdr-right"><span id="miniMeter" title="Mic level"><i></i></span><button id="gearBtn" aria-label="Settings">Settings</button></div>
+</header>
+
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:20px clamp(16px,3vw,32px) 48px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px}
+.card h2{margin:0 0 8px;font-size:24px}
+.card p{margin:8px 0;color:#cdd3ea}
+.steps{padding-left:22px;color:#cdd3ea}.steps li{margin:8px 0}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+input[type=password],input[type=text],select{background:#0c1226;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:min(100%,520px);font-size:16px}
+.note{font-size:14px;color:var(--mute)}
+.err{color:var(--bad)}
+a{color:var(--gold)}
+</style>
+<div class="wrap">
+
+  <section id="framed" class="card hide" style="border-color:var(--warn);margin-bottom:20px">
+    <h2>Open this in Chrome itself</h2>
+    <p>This page is showing inside a preview (like the Claude app's file viewer), which blocks the microphone and the
+       connection to GitHub. Download the file, then open it straight in Chrome or Edge: find it in your Downloads
+       folder, right-click it, and choose <b>Open with → Google Chrome</b>.</p>
+  </section>
+
+  <!-- one-time setup -->
+  <section id="setup" class="card hide">
+    <h2>One-time setup (about 2 minutes)</h2>
+    <p>The booth needs a key that lets it read this week's lines from your channel's GitHub and save your recordings there, so Claude's weekly build can use them.</p>
+    <ol class="steps">
+      <li><a id="tokLink" target="_blank" rel="noopener">Open GitHub's new-key page</a> (it's already filled in).</li>
+      <li>Under <b>Repository access</b>, choose <b>Only select repositories</b> and pick <b>science-channel</b>. Leave everything else as it is.</li>
+      <li>Click <b>Generate token</b>, copy it, and paste it here:</li>
+    </ol>
+    <div class="row"><input id="tokIn" type="password" placeholder="github_pat_…" autocomplete="off"><button id="tokSave" class="primary">Save key</button></div>
+    <p id="tokMsg" class="note">The key stays in this browser on this computer only.</p>
+  </section>
+
+  <!-- mic + room check -->
+  <section id="check" class="card hide">
+    <h2>Mic check</h2>
+    <p>Same setup every time keeps your voice consistent from week to week: same chair, mouth about a fist's width from the mic, door closed, fans off.</p>
+    <div class="row"><label for="micSel">Microphone</label><select id="micSel"></select></div>
+    <p id="micWarn" class="note"></p>
+    <div class="meter" style="height:22px;margin-top:8px" title="Live mic level"><div class="lv" id="lv2"></div></div>
+    <p id="micLive" class="note">Say something: this bar should jump when you talk.</p>
+    <div class="row" style="margin-top:14px"><button id="roomBtn" class="primary">1 · Room check (stay quiet 2 s)</button><span id="roomRes" class="note"></span></div>
+    <div id="warm" class="hide" style="margin-top:18px">
+      <p><b>2 · Warm-up.</b> Read this out loud the way you'll read the real lines. It sets your volume and pace for today.</p>
+      <p class="line-sm" id="warmLine"></p>
+      <div class="row"><button id="warmBtn" class="primary">Record warm-up <kbd>Space</kbd></button><span id="warmRes" class="note"></span></div>
+    </div>
+    <div class="row hide" id="checkDone" style="margin-top:18px"><button id="goBtn" class="primary">Start recording the lines</button></div>
+  </section>
+
+  <section id="empty" class="card hide">
+    <h2 id="emptyTitle">No lines yet</h2>
+    <p id="emptyText">Claude writes this week's lines on Monday morning. Come back then.</p>
+    <div class="row"><button id="reloadBtn">Check again</button><button id="practiceBtn" class="primary">Practice now (nothing is sent)</button></div>
+  </section>
+
+<style>
+.studio{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:900px){.studio{grid-template-columns:minmax(0,1fr)}}
+.shorts{display:grid;gap:8px}
+.sh{display:grid;gap:4px;text-align:left;padding:12px 14px;border-radius:12px;background:var(--panel)}
+.sh.on{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
+.sh .top{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--mute)}
+.sh .hk{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dots{display:flex;gap:4px;flex-wrap:wrap}.dots i{width:10px;height:10px;border-radius:50%;background:#2a3356}.dots i.d{background:var(--ok)}.dots i.c{background:var(--gold)}.dots i.x{background:var(--warn)}
+.sent{color:var(--ok)}
+.booth{display:grid;gap:16px}
+.where{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;color:var(--mute);font-size:15px}
+.hook{color:var(--mute);font-size:15px}.hook b{color:var(--stone);font-weight:400}
+.line{font-size:clamp(28px,3.6vw,44px);line-height:1.3;font-weight:700;margin:4px 0 0;min-height:2.6em;color:var(--ink)}
+.line span{transition:color .12s}.line span.said{color:var(--gold)}.line span.miss{color:var(--bad);text-decoration:underline wavy var(--bad);text-underline-offset:6px}
+.line-sm{font-size:22px;font-weight:700}
+.next{color:var(--mute);font-size:16px}
+.ctl{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+#recBtn{width:92px;height:92px;border-radius:50%;background:#2a1220;border:3px solid var(--bad);display:grid;place-items:center;padding:0}
+#recBtn i{width:34px;height:34px;border-radius:50%;background:var(--bad);transition:all .15s}
+#recBtn.rec i{border-radius:6px;width:28px;height:28px;animation:pulse 1s infinite alternate}
+@keyframes pulse{to{opacity:.55}}
+.state{font-size:18px;font-weight:700}
+.meter{position:relative;height:16px;border-radius:8px;background:#1a2140;overflow:hidden}
+.meter .zone{position:absolute;top:0;bottom:0;background:rgba(95,227,161,.18);border-left:1px solid rgba(95,227,161,.5);border-right:1px solid rgba(95,227,161,.5)}
+.meter .lv{position:absolute;left:0;top:3px;bottom:3px;border-radius:5px;background:var(--ok);width:0}
+.meter .lv.hot{background:var(--bad)}
+.verdict{border-radius:12px;padding:14px 16px;display:grid;gap:6px}
+.verdict.ok{background:rgba(95,227,161,.12);border:1px solid rgba(95,227,161,.4)}
+.verdict.bad{background:rgba(255,107,107,.10);border:1px solid rgba(255,107,107,.45)}
+.verdict.info{background:#151c36;border:1px solid var(--line)}
+.verdict h3{margin:0;font-size:20px}
+.verdict ul{margin:0;padding-left:20px}
+.meas{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:15px;color:var(--mute)}
+.meas b{color:var(--ink);font-weight:400}.meas .g{color:var(--ok)}.meas .r{color:var(--bad)}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#17213f;border:1px solid var(--line);border-radius:12px;padding:12px 18px;max-width:92vw;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.lineDots{display:flex;gap:6px;flex-wrap:wrap}.lineDots button{min-height:30px;padding:2px 10px;font-size:14px;border-radius:8px}
+.lineDots button.d{border-color:var(--ok);color:var(--ok)}.lineDots button.c{border-color:var(--gold);color:var(--gold)}
+</style>
+  <section id="studio" class="studio hide">
+    <aside>
+      <div class="shorts" id="shortList"></div>
+      <p class="note" id="sendNote" style="margin-top:12px">Each Short goes to Claude on its own as soon as all its lines pass.</p>
+    </aside>
+    <div class="booth card">
+      <div class="where"><span id="where"></span><span id="firstTry"></span></div>
+      <div class="lineDots" id="lineDots"></div>
+      <div class="hook" id="hook"></div>
+      <p class="line" id="line" aria-live="polite"></p>
+      <div class="next" id="next"></div>
+      <div class="ctl">
+        <button id="recBtn" aria-label="Record"><i></i></button>
+        <div style="display:grid;gap:4px"><span class="state" id="state">Ready</span><span class="note"><kbd>Space</kbd> start / stop · <kbd>P</kbd> play back · <kbd>Esc</kbd> pause</span></div>
+        <span style="flex:1"></span>
+        <button id="playBtn" disabled>Play back</button>
+        <label class="row note" style="gap:6px"><input type="checkbox" id="handsFree" style="width:20px;height:20px"> Hands-free</label>
+      </div>
+      <div class="meter" title="Your volume. Keep it in the green zone."><div class="zone" id="zone"></div><div class="lv" id="lv"></div></div>
+      <div id="verdict" class="verdict info"><h3>Read the line when the button turns square.</h3><div class="note">It stops by itself when you finish. If anything's off, you'll redo it.</div></div>
+      <div class="meas" id="meas"></div>
+    </div>
+  </section>
+
+  <section id="settings" class="card hide" style="margin-top:20px">
+    <h2>Settings</h2>
+    <div class="row" style="margin:10px 0"><button id="recheckBtn">Redo the mic check</button><button id="resetBase">Reset my pace and volume targets</button><button id="forgetTok">Remove the GitHub key</button></div>
+    <p class="note" id="baseInfo"></p>
+    <p class="note">Booth version <span id="ver"></span>. Recordings save in this browser until they're sent, so you can close the page and come back.</p>
+  </section>
+</div>
+<div id="toast" class="toast hide" role="status"></div>
+
+<script>
+{
+// ---------------------------------------------------------------- config
+const CFG = {owner: 'reidnix', repo: 'science-channel', linesPath: 'channel/voice_lines.json', linesRef: 'main',
+             branch: 'voice', version: '1.0', api: (lsGet('vb.api') || 'https://api.github.com')};
+const R = `/repos/${CFG.owner}/${CFG.repo}`;
+const WARM = 'Starlight and Stone. One amazing fact about space and Earth, every single day.';
+const SIL_MS = 1300, MAX_MS = 45000;          // auto-stop after this much quiet once you've started; hard cap
+const PACE0 = 4.3, LEVEL0 = -22;              // starting targets (syllables a second, speech dBFS) before your own
+const $ = id => document.getElementById(id);
+
+function lsGet(k){ try { return localStorage.getItem(k); } catch(e) { return null; } }
+function lsSet(k, v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch(e) {} }
+function jget(k, d){ try { return JSON.parse(lsGet(k)) ?? d; } catch(e) { return d; } }
+function jset(k, v){ lsSet(k, JSON.stringify(v)); }
+function toast(msg, ms = 3500){ const t = $('toast'); t.textContent = msg; t.classList.remove('hide'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hide'), ms); }
+function show(id, on = true){ $(id).classList.toggle('hide', !on); }
+const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const fmtDate = iso => { try { return new Date(iso).toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}); } catch(e) { return iso; } };
+const fmtDay = iso => { try { return new Date(iso).toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'}); } catch(e) { return ''; } };
+
+// ---------------------------------------------------------------- local store for takes (IndexedDB, memory fallback)
+const store = (() => {
+  const mem = new Map(); let dbp = null;
+  function db(){ return dbp ||= new Promise((res, rej) => { const r = indexedDB.open('voicebooth', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('takes'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+  async function op(mode, fn){ const d = await db(); return new Promise((res, rej) => { const tx = d.transaction('takes', mode);
+    const q = fn(tx.objectStore('takes')); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); }
+  const safe = (f, g) => async (...a) => { try { return await f(...a); } catch(e) { return g(...a); } };
+  return {get: safe(k => op('readonly', s => s.get(k)), k => mem.get(k)),
+          put: safe((k, v) => op('readwrite', s => s.put(v, k)), (k, v) => { mem.set(k, v); }),
+          del: safe(k => op('readwrite', s => s.delete(k)), k => { mem.delete(k); })};
+})();
+
+// ---------------------------------------------------------------- GitHub
+async function gh(path, opt = {}){
+  const h = {Authorization: 'Bearer ' + S.token, Accept: opt.raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json'};
+  if (opt.body) h['Content-Type'] = 'application/json';
+  const r = await fetch(CFG.api + path, {method: opt.method || 'GET', headers: h, body: opt.body ? JSON.stringify(opt.body) : undefined, cache: 'no-store'});
+  if (opt.allow404 && r.status === 404) return null;
+  if (!r.ok) { const t = await r.text().catch(() => ''); const e = new Error(`GitHub said ${r.status}: ${t.slice(0, 160)}`); e.status = r.status; throw e; }
+  return opt.raw ? r.text() : r.json();
+}
+const getRef = () => gh(`${R}/git/ref/heads/${CFG.branch}`, {allow404: true});
+async function sentShorts(batch){
+  const ref = await getRef(); if (!ref) return {};
+  const tree = await gh(`${R}/git/trees/${ref.object.sha}?recursive=1`);
+  const out = {}; const pre = batch + '/';
+  for (const e of tree.tree || []) if (e.path.startsWith(pre) && e.path.endsWith('/take.json')) out[e.path.slice(pre.length).split('/')[0]] = true;
+  return out;
+}
+async function commitFiles(files, message){            // one commit on the voice branch (made the first time)
+  const items = [];
+  for (const f of files) { const b = await gh(`${R}/git/blobs`, {method: 'POST', body: {content: f.b64, encoding: 'base64'}});
+    items.push({path: f.path, mode: '100644', type: 'blob', sha: b.sha}); }
+  for (let attempt = 0; ; attempt++) {
+    const ref = await getRef(); let parent = null, base = null;
+    if (ref) { parent = ref.object.sha; base = (await gh(`${R}/git/commits/${parent}`)).tree.sha; }
+    const tree = await gh(`${R}/git/trees`, {method: 'POST', body: base ? {base_tree: base, tree: items} : {tree: items}});
+    const c = await gh(`${R}/git/commits`, {method: 'POST', body: {message, tree: tree.sha, parents: parent ? [parent] : []}});
+    try {
+      if (ref) await gh(`${R}/git/refs/heads/${CFG.branch}`, {method: 'PATCH', body: {sha: c.sha, force: false}});
+      else await gh(`${R}/git/refs`, {method: 'POST', body: {ref: 'refs/heads/' + CFG.branch, sha: c.sha}});
+      return c.sha;
+    } catch(e) { if (attempt < 2 && (e.status === 422 || e.status === 409)) continue; throw e; }
+  }
+}
+const b64blob = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+const b64text = s => { const u = new TextEncoder().encode(s); let b = ''; for (let i = 0; i < u.length; i += 8192) b += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(b); };
+
+// ---------------------------------------------------------------- words: normalize, align, judge
+const ONES = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen'];
+const TENS = ['','','twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety'];
+function int2w(n){
+  if (n < 20) return ONES[n];
+  if (n < 100) return TENS[Math.floor(n / 10)] + (n % 10 ? ' ' + ONES[n % 10] : '');
+  if (n < 1000) return ONES[Math.floor(n / 100)] + ' hundred' + (n % 100 ? ' ' + int2w(n % 100) : '');
+  for (const [v, w] of [[1e12, 'trillion'], [1e9, 'billion'], [1e6, 'million'], [1e3, 'thousand']])
+    if (n >= v) return int2w(Math.floor(n / v)) + ' ' + w + (n % v ? ' ' + int2w(n % v) : '');
+  return String(n);
+}
+function num2w(s){ s = s.replace(/,/g, ''); const [a, b] = s.split('.'); let w = int2w(parseInt(a || '0', 10));
+  if (b) w += ' point ' + [...b].map(d => ONES[+d]).join(' '); return w; }
+const ORD = {one: 'first', two: 'second', three: 'third', five: 'fifth', eight: 'eighth', nine: 'ninth', twelve: 'twelfth'};
+const ordw = w => { const p = w.split(' '); const l = p.pop(); return [...p, ORD[l] || (l.endsWith('y') ? l.slice(0, -1) + 'ieth' : l + 'th')].join(' '); };
+const EQUIV = {metres: 'meters', metre: 'meter', kilometres: 'kilometers', kilometre: 'kilometer', centimetres: 'centimeters',
+  millimetres: 'millimeters', grey: 'gray', colour: 'color', ok: 'okay', theatre: 'theater', centre: 'center', mr: 'mister'};
+const FILLER = new Set(['uh', 'um', 'er', 'ah', 'erm', 'hmm', 'mm']);
+const SMALL = new Set(['a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', 'at', 'it', 'is', 'as', 'or', 'by', 'for', 'so', 'but', 'its', 'that', 'this']);
+const NUMW = new Set([...ONES, ...TENS.filter(Boolean), 'hundred', 'thousand', 'million', 'billion', 'trillion', 'point', 'half',
+  'first', 'second', 'third', 'fifth', 'eighth', 'ninth', 'twelfth', ...ONES.slice(4).map(w => w + 'th'), ...TENS.filter(Boolean).map(w => w.slice(0, -1) + 'ieth')]);
+const HOMO = [['to', 'too', 'two'], ['there', 'their', 'theyre'], ['hear', 'here'], ['for', 'four'], ['by', 'buy', 'bye'], ['sun', 'son'],
+  ['one', 'won'], ['right', 'write'], ['whole', 'hole'], ['sea', 'see'], ['weight', 'wait'], ['peak', 'peek', 'pique'], ['core', 'corps'],
+  ['its', 'its'], ['no', 'know'], ['new', 'knew'], ['our', 'hour'], ['eight', 'ate'], ['plain', 'plane'], ['rays', 'raise', 'raze']];
+const homo = (a, b) => HOMO.some(g => g.includes(a) && g.includes(b));
+
+// -> [{w, hard, src}] ; src = index of the word in text.split(/\s+/) (for coloring); hard = a name or a spelled-out sound
+function norm(text){
+  let t = String(text || '').replace(/[’‘]/g, "'").replace(/[“”]/g, '"')
+    .replace(/(\d)\s*%/g, '$1 percent ').replace(/°\s*C\b/g, ' degrees Celsius ').replace(/°\s*F\b/g, ' degrees Fahrenheit ')
+    .replace(/°/g, ' degrees ').replace(/&/g, ' and ').replace(/(\d)\s*[-–]\s*(\d)/g, '$1 to $2');
+  const raw = t.split(/\s+/).filter(Boolean); const out = [];
+  raw.forEach((tok, src) => {
+    const sentStart = src === 0 || /[.?!:]["')\]]?$/.test(raw[src - 1]);
+    const parts = tok.split(/[-–—\/]+/).filter(Boolean);
+    for (const p of parts) {
+      const core = p.replace(/^[^\w']+|[^\w']+$/g, '');
+      if (!core) continue;
+      const hard = /[A-Z]/.test(core) && !(sentStart && p === parts[0] && /^[A-Z][a-z']*$/.test(core) && core !== core.toUpperCase()) && core !== 'I';
+      let m;
+      if ((m = core.match(/^(\d[\d,]*(?:\.\d+)?)(st|nd|rd|th|s)?$/i))) {
+        let w = num2w(m[1]); if (m[2] && /^(st|nd|rd|th)$/i.test(m[2])) w = ordw(w);
+        for (const x of w.split(' ')) out.push({w: x, hard: false, num: true, src});
+        if (m[2] && m[2].toLowerCase() === 's') out[out.length - 1].w += 's';
+        continue;
+      }
+      let w = core.toLowerCase().replace(/'/g, '');
+      w = EQUIV[w] || w;
+      if (w) out.push({w, hard, num: NUMW.has(w), src});
+    }
+  });
+  return out;
+}
+function lev(a, b){ const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let p = Array.from({length: n + 1}, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; }
+  return p[n]; }
+function same(a, b){ if (a === b || homo(a, b)) return true; const L = Math.max(a.length, b.length); if (L <= 3) return false;
+  const d = lev(a, b); return L <= 5 ? d <= 1 : d / L <= 0.25; }
+// edit-distance alignment of expected tokens E against heard words H -> ops
+function align(E, H){
+  const n = E.length, m = H.length, D = [], B = [];
+  const ins = h => FILLER.has(h) ? 0.1 : 1;
+  for (let i = 0; i <= n; i++) { D.push(new Float32Array(m + 1)); B.push(new Uint8Array(m + 1)); }
+  for (let i = 1; i <= n; i++) { D[i][0] = i; B[i][0] = 1; }
+  for (let j = 1; j <= m; j++) { D[0][j] = D[0][j - 1] + ins(H[j - 1]); B[0][j] = 2; }
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+    const s = D[i - 1][j - 1] + (same(E[i - 1].w, H[j - 1]) ? 0 : 1), d = D[i - 1][j] + 1, a = D[i][j - 1] + ins(H[j - 1]);
+    if (s <= d && s <= a) { D[i][j] = s; B[i][j] = 0; } else if (d <= a) { D[i][j] = d; B[i][j] = 1; } else { D[i][j] = a; B[i][j] = 2; }
+  }
+  const ops = []; let i = n, j = m;
+  while (i > 0 || j > 0) {
+    const b = B[i][j];
+    if (i > 0 && j > 0 && b === 0) { ops.push({t: same(E[i - 1].w, H[j - 1]) ? 'ok' : 'sub', e: i - 1, h: j - 1}); i--; j--; }
+    else if (i > 0 && (j === 0 || b === 1)) { ops.push({t: 'del', e: i - 1}); i--; }
+    else { ops.push({t: 'ins', h: j - 1}); j--; }
+  }
+  return ops.reverse();
+}
+const words = s => norm(s).map(x => x.w);
+// syllables give a steadier pace than words (long words take longer to say)
+function syl(w){ w = w.replace(/[^a-z]/g, ''); if (!w) return 0; if (w.length <= 3) return 1;
+  w = w.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').replace(/^y/, ''); const m = w.match(/[aeiouy]{1,2}/g); return Math.max(1, m ? m.length : 1); }
+const syllables = text => norm(text).reduce((n, t) => n + syl(t.w), 0);
+// Strict where it matters: every number and every content word must be there; a little slack for small words and
+// names, which speech recognition gets wrong most often.
+function scoreWords(E, heard){
+  const H = words(heard), ops = align(E, H);
+  let content = 0, loose = 0, numBad = 0, extra = 0, run = 0, maxRun = 0; const bad = new Set(), heardFor = {};
+  for (const o of ops) {
+    if (o.t === 'ok') { run = 0; continue; }
+    if (o.t === 'ins') { if (!FILLER.has(H[o.h])) extra++; continue; }
+    const e = E[o.e]; bad.add(o.e); if (o.t === 'sub') heardFor[o.e] = H[o.h];
+    if (e.num) { numBad++; run++; }
+    else if (e.hard) { loose += o.t === 'del' ? 0.5 : 0; if (o.t === 'sub') bad.delete(o.e); }
+    else if (SMALL.has(e.w)) loose += 0.5;
+    else { content++; run++; }
+    maxRun = Math.max(maxRun, run);
+  }
+  const nn = E.filter(x => !x.hard && !SMALL.has(x.w)).length;
+  const why = [];
+  if (numBad) why.push('number');
+  if (content > Math.floor(nn / 15)) why.push('content');
+  if (loose > 1 + Math.floor(E.length / 12)) why.push('small');
+  if (extra > 1 + Math.floor(E.length / 15)) why.push('extra');
+  if (maxRun >= 2 && !why.length) why.push('content');
+  return {pass: !why.length, why, err: numBad * 3 + content * 2 + loose + extra, numBad, content, extra, bad, heardFor, ops, n: E.length};
+}
+function checkWords(ln, heard){             // best of the spoken form and the caption form
+  const a = scoreWords(norm(ln.say || ln.text), heard);
+  if (a.pass || !ln.say || ln.say === ln.text) return a;
+  const b = scoreWords(norm(ln.text), heard);
+  return b.pass ? Object.assign(b, {bad: new Set(), alt: true}) : a;
+}
+
+// ---------------------------------------------------------------- audio analysis
+function analyze(x, sr, noiseDb){
+  const hop = Math.round(sr * 0.01), win = Math.round(sr * 0.02), fr = [];
+  let peak = 0, clips = 0;
+  for (let k = 0; k < x.length; k++) { const a = Math.abs(x[k]); if (a > peak) peak = a; if (a >= 0.985) clips++; }
+  for (let s = 0; s + win <= x.length; s += hop) { let e = 0; for (let k = s; k < s + win; k++) e += x[k] * x[k]; fr.push(10 * Math.log10(e / win + 1e-12)); }
+  const sorted = [...fr].sort((a, b) => a - b);
+  const floor = noiseDb ?? (sorted[Math.floor(sorted.length * 0.1)] ?? -70);
+  const top = sorted[Math.floor(sorted.length * 0.97)] ?? -20;
+  const gate = Math.max(floor + 12, top - 32, -55);
+  const v = fr.map(d => d > gate);
+  // voiced runs of at least 50 ms, gaps under 80 ms merged
+  const runs = []; let st = -1;
+  for (let i = 0; i <= v.length; i++) { if (i < v.length && v[i]) { if (st < 0) st = i; } else if (st >= 0) { if (i - st >= 5) runs.push([st, i]); st = -1; } }
+  const merged = [];
+  for (const r of runs) { const l = merged[merged.length - 1]; if (l && r[0] - l[1] < 8) l[1] = r[1]; else merged.push([...r]); }
+  if (!merged.length) return {speech: false, peakDb: 20 * Math.log10(peak + 1e-9), clips};
+  const s0 = merged[0][0] * 0.01, s1 = merged[merged.length - 1][1] * 0.01 + 0.01;
+  let longest = 0; for (let i = 1; i < merged.length; i++) longest = Math.max(longest, (merged[i][0] - merged[i - 1][1]) * 0.01);
+  let pw = 0, cnt = 0; for (let i = 0; i < fr.length; i++) if (v[i]) { pw += Math.pow(10, fr[i] / 10); cnt++; }
+  const pre = fr.slice(0, Math.max(0, merged[0][0] - 10));
+  return {speech: true, start: s0, end: s1, dur: s1 - s0, longestPause: longest, levelDb: 10 * Math.log10(pw / Math.max(cnt, 1) + 1e-12),
+          peakDb: 20 * Math.log10(peak + 1e-9), clips, leadNoiseDb: pre.length ? median(pre) : null, total: x.length / sr};
+}
+function targets(){
+  const b = jget('vb.base2', {pace: [], level: []});
+  const pace = b.pace.length >= 5 ? median(b.pace) : (S.warm?.pace || PACE0);
+  const level = b.level.length >= 3 ? median(b.level) : (S.warm?.level ?? LEVEL0);
+  return {pace, paceTol: b.pace.length >= 5 ? 0.15 : 0.25, level, levelTol: b.level.length >= 3 ? 5 : 7, n: b.pace.length};
+}
+function learn(a, nSyl){
+  const b = jget('vb.base2', {pace: [], level: []});
+  b.pace.push(+(nSyl / a.dur).toFixed(3)); b.level.push(+a.levelDb.toFixed(2));
+  b.pace = b.pace.slice(-40); b.level = b.level.slice(-40); jset('vb.base2', b);
+}
+// -> {pass, problems:[{why, tip, kind}], m: measurements}
+function judge(a, ln, heard, recogOk){
+  const P = [], T = targets();
+  if (!a.speech) return {pass: false, problems: [{kind: 'none', why: "I didn't hear you.", tip: 'Check the mic is the right one and not muted, then try again.'}], m: {}};
+  const pace = syllables(ln.say || ln.text) / Math.max(a.dur, 0.3);
+  const m = {pace, level: a.levelDb, peak: a.peakDb, pause: a.longestPause, dur: a.dur};
+  if (a.clips > 24 || a.peakDb > -0.3) P.push({kind: 'clip', why: 'Too loud: it crackled (clipped).', tip: 'Lean back a little from the mic or speak a touch softer.'});
+  else if (a.levelDb > T.level + T.levelTol) P.push({kind: 'loud', why: 'Louder than your usual.', tip: 'Ease off a bit to match your other lines.'});
+  if (a.levelDb < Math.max(T.level - T.levelTol, -40)) P.push({kind: 'quiet', why: 'Quieter than your usual.', tip: 'Move a little closer or put more energy in.'});
+  if (a.longestPause > 1.1) P.push({kind: 'pause', why: `You stopped for ${a.longestPause.toFixed(1)} s in the middle.`, tip: 'Read it in one smooth go. Short breaths at the commas are fine.'});
+  if (pace < T.pace * (1 - T.paceTol)) P.push({kind: 'slow', why: 'A bit slow for a Short.', tip: 'Pick up the pace a little, like you\'re telling a friend something wild.'});
+  if (pace > T.pace * (1 + T.paceTol)) P.push({kind: 'fast', why: 'A bit rushed.', tip: 'Slow down a touch so every word lands.'});
+  if (a.start < 0.12) P.push({kind: 'early', why: 'You started before the recording did.', tip: 'Wait for the square button, then speak.'});
+  let w = null;
+  if (recogOk) { w = checkWords(ln, heard); m.words = w;
+    if (!w.pass) {
+      const why = !heard ? 'I couldn\'t make out the words.' : w.why.includes('number') ? 'A number didn\'t match (marked in red). Numbers have to be exact.'
+        : w.why.includes('extra') && w.why.length === 1 ? 'You added words that aren\'t in the line.' : 'Some words didn\'t match the line (marked in red).';
+      P.push({kind: 'words', why, tip: heard ? `I heard: "${heard}"` : 'Speak clearly, a little closer to the mic.'}); } }
+  return {pass: P.length === 0, problems: P, m, words: w};
+}
+
+// ---------------------------------------------------------------- speech recognition (Chrome / Edge)
+const SR = window.__VBSR || window.SpeechRecognition || window.webkitSpeechRecognition;
+const recog = {
+  r: null, prev: '', fin: '', int: '', err: null, live: false, done: null,
+  start(onText){
+    this.prev = this.fin = this.int = ''; this.err = null; this.live = true; this.onText = onText;
+    if (!SR) { this.err = 'unsupported'; return; }
+    const r = this.r = new SR(); r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+    r.onresult = e => { let f = '', i = ''; for (let k = 0; k < e.results.length; k++) { const x = e.results[k]; if (x.isFinal) f += x[0].transcript + ' '; else i += x[0].transcript + ' '; }
+      this.fin = f; this.int = i; this.onText && this.onText(this.text()); };
+    r.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') this.err = e.error; };
+    r.onend = () => { if (this.live && !this.err) { this.prev += this.fin; this.fin = this.int = ''; try { r.start(); return; } catch(e) {} } this.done && this.done(); };
+    try { r.start(); } catch(e) { this.err = 'start'; }
+  },
+  text(){ return (this.prev + this.fin + this.int).replace(/\s+/g, ' ').trim(); },
+  stop(){ this.live = false; if (!this.r || this.err === 'unsupported') return Promise.resolve(this.text());
+    return new Promise(res => { const fin = () => { clearTimeout(to); this.done = null; res(this.text()); }; const to = setTimeout(fin, 2500); this.done = fin; try { this.r.stop(); } catch(e) { fin(); } }); },
+};
+
+// ---------------------------------------------------------------- mic
+const S = {token: lsGet('vb.token'), lines: null, sent: {}, cur: {s: 0, i: 0}, takes: {}, phase: 'off', noiseDb: null, warm: null,
+           handsFree: lsGet('vb.hands') !== '0', last: null, tries: {}};
+const mic = {stream: null, ctx: null, ans: [], buf: null, label: '', peakSeen: -120,
+  async open(deviceId){
+    this.close();
+    const c = {echoCancellation: false, noiseSuppression: false, autoGainControl: false};
+    if (deviceId) c.deviceId = {exact: deviceId};
+    this.stream = await navigator.mediaDevices.getUserMedia({audio: c});
+    this.ctx = new AudioContext(); const src = this.ctx.createMediaStreamSource(this.stream);
+    const n = Math.max(1, Math.min(8, src.channelCount || this.stream.getAudioTracks()[0]?.getSettings?.().channelCount || 2));
+    const split = this.ctx.createChannelSplitter(n); src.connect(split); this.ans = [];
+    for (let k = 0; k < n; k++) { const an = this.ctx.createAnalyser(); an.fftSize = 2048; split.connect(an, k); this.ans.push(an); }
+    this.buf = new Float32Array(2048);
+    this.label = this.stream.getAudioTracks()[0]?.label || 'microphone'; this.peakSeen = -120;
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+  },
+  close(){ if (this.stream) this.stream.getTracks().forEach(t => t.stop()); if (this.ctx) this.ctx.close().catch(() => {}); this.stream = this.ctx = null; this.ans = []; },
+  async wake(){ if (this.ctx && this.ctx.state === 'suspended') { try { await this.ctx.resume(); } catch(e) {} } },
+  level(){                                   // the loudest channel, so a voice on one side of a stereo mixer still counts
+    let best = {rms: -120, peak: -120};
+    for (const an of this.ans) { an.getFloatTimeDomainData(this.buf); let s = 0, p = 0;
+      for (const v of this.buf) { s += v * v; const a = Math.abs(v); if (a > p) p = a; }
+      const r = {rms: 10 * Math.log10(s / this.buf.length + 1e-12), peak: 20 * Math.log10(p + 1e-9)}; if (r.rms > best.rms) best = r; }
+    if (best.rms > this.peakSeen) this.peakSeen = best.rms;
+    return best; },
+};
+async function listMics(){
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+  const fif = devs.find(d => /fifine|sc3|k688|am8/i.test(d.label) && d.deviceId !== 'default' && d.deviceId !== 'communications');
+  const sel = $('micSel'), want = lsGet('vb.mic') || (fif ? fif.deviceId : 'default'); sel.textContent = '';
+  for (const d of devs) { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || 'Microphone'; if (d.deviceId === want) o.selected = true; sel.appendChild(o); }
+  if (sel.value && sel.value !== 'default' && !lsGet('vb.mic') && fif && sel.value === fif.deviceId && mic.stream && !mic.label.includes(fif.label.replace(/^Default - /, ''))) {
+    lsSet('vb.mic', fif.deviceId); await mic.open(fif.deviceId); }
+  const def = devs.find(d => d.deviceId === 'default'), chosen = devs.find(d => d.deviceId === sel.value);
+  const isDef = !def || chosen?.deviceId === 'default' || chosen?.groupId === def.groupId;
+  $('micWarn').textContent = isDef ? '' : 'Heads-up: the word check always listens to your Windows default mic. Make this mic the default (Windows Settings, System, Sound, Input) or pick "Default" here, so the check hears the same mic.';
+  $('micWarn').classList.toggle('err', !isDef);
+  const prevLabel = lsGet('vb.micLabel');
+  if (prevLabel && chosen && !chosen.label.includes(prevLabel.replace(/^Default - /, '')) && !prevLabel.includes(chosen.label.replace(/^Default - /, '')))
+    $('micWarn').textContent += ` Last time you used "${prevLabel}". Same mic every week keeps your voice consistent.`;
+}
+function meterLoop(){
+  const {rms, peak} = mic.level(); const pct = x => Math.max(0, Math.min(100, (x + 60) / 60 * 100));
+  $('miniMeter').firstElementChild.style.width = pct(rms) + '%';
+  const lv = $('lv'); lv.style.width = pct(rms) + '%'; lv.classList.toggle('hot', peak > -1);
+  const lv2 = $('lv2'); lv2.style.width = pct(rms) + '%'; lv2.classList.toggle('hot', peak > -1);
+  const ml = $('micLive');
+  if (!$('check').classList.contains('hide')) {
+    if (mic.ctx?.state === 'suspended') { ml.textContent = 'Click anywhere on the page to turn the mic on.'; ml.className = 'err'; }
+    else if (mic.peakSeen > -75) { ml.textContent = `Using "${mic.label}". The bar moves: the mic is working ✓`; ml.className = 'note'; }
+    else if (performance.now() - (mic.openedAt || 0) > 4000 && mic.peakSeen < -100) {
+      ml.textContent = `No sound at all is coming from "${mic.label}". Pick your FIFINE or SC3 in the list above. If it's already picked: check the mixer's mic mute button and gain knob, and in Windows Settings, Privacy & security, Microphone, turn on "Let desktop apps access your microphone".`; ml.className = 'err'; }
+    else { ml.textContent = `Using "${mic.label}". Say something: this bar should jump when you talk.`; ml.className = 'note'; }
+  }
+  const T = targets(); const z = $('zone'); z.style.left = pct(T.level - T.levelTol) + '%'; z.style.width = (pct(T.level + T.levelTol) - pct(T.level - T.levelTol)) + '%';
+  requestAnimationFrame(meterLoop);
+}
+
+// ---------------------------------------------------------------- recording one take
+const pickMime = () => ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+const take = {rec: null, chunks: [], t0: 0, timer: null, vad: null,
+  begin(onAuto){
+    const mime = pickMime();
+    this.rec = new MediaRecorder(mic.stream, mime ? {mimeType: mime, audioBitsPerSecond: 128000} : {});
+    this.chunks = []; this.rec.ondataavailable = e => e.data.size && this.chunks.push(e.data); this.rec.start(250);
+    this.t0 = performance.now(); this.vad = {speech: false, ring: [], last: this.t0};
+    const thr = Math.max((S.noiseDb ?? -62) + 10, -55);       // quiet speech still counts; the judge says if it's too quiet
+    this.timer = setInterval(() => { const now = performance.now(), {rms} = mic.level(), v = this.vad;
+      const loud = rms > thr; v.ring.push(loud); if (v.ring.length > 20) v.ring.shift();
+      if (loud) v.last = now;
+      if (!v.speech && v.ring.filter(Boolean).length >= 7) v.speech = true;      // ~0.2 s of voice within 0.6 s
+      if ((v.speech && now - v.last > SIL_MS) || (!v.speech && now - this.t0 > 9000) || now - this.t0 > MAX_MS) onAuto(); }, 30);
+  },
+  async end(){ clearInterval(this.timer); const r = this.rec; if (!r) return null;
+    const blob = await new Promise(res => { r.onstop = () => res(new Blob(this.chunks, {type: r.mimeType || 'audio/webm'})); r.state !== 'inactive' ? r.stop() : r.onstop(); });
+    this.rec = null; return blob; },
+};
+async function decode(blob){ const buf = await mic.ctx.decodeAudioData(await blob.arrayBuffer());
+  let x = buf.getChannelData(0), be = -1;                       // the loudest channel (a mixer may use just one side)
+  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); let e = 0; for (let i = 0; i < d.length; i += 16) e += d[i] * d[i]; if (e > be) { be = e; x = d; } }
+  return {x, sr: buf.sampleRate}; }
+
+// ---------------------------------------------------------------- data helpers
+const shorts = () => S.lines?.shorts || [];
+const key = (sid, i) => `${S.lines.batch}|${sid}|${i}`;
+const curShort = () => shorts()[S.cur.s];
+const curLine = () => curShort()?.lines[S.cur.i];
+const lineDone = (sid, ln) => { const t = S.takes[key(sid, ln.i)]; return !!(t && t.key === ln.key); };
+const shortDone = sh => sh.lines.every(ln => lineDone(sh.id, ln));
+function firstOpen(){ for (let s = 0; s < shorts().length; s++) { const sh = shorts()[s]; if (S.sent[sh.id] && !S.dirty?.[sh.id]) continue;
+  const i = sh.lines.findIndex(ln => !lineDone(sh.id, ln)); if (i >= 0) return {s, i}; } return null; }
+
+// ---------------------------------------------------------------- rendering
+function renderList(){
+  const L = $('shortList'); L.textContent = '';
+  shorts().forEach((sh, s) => {
+    const b = document.createElement('button'); b.className = 'sh' + (s === S.cur.s ? ' on' : '');
+    const done = sh.lines.filter(ln => lineDone(sh.id, ln)).length, sent = S.sent[sh.id] && !S.dirty?.[sh.id];
+    const top = document.createElement('div'); top.className = 'top';
+    const a = document.createElement('span'); a.textContent = S.lines.practice ? 'Practice' : `Short ${s + 1} · ${fmtDay(sh.date)}`;
+    const st = document.createElement('span'); st.textContent = S.lines.practice ? `${done}/${sh.lines.length}` : sent ? 'Sent to Claude ✓' : S.sending?.[sh.id] ? 'Sending…' : `${done}/${sh.lines.length}`; if (sent) st.className = 'sent';
+    top.append(a, st);
+    const hk = document.createElement('div'); hk.className = 'hk'; hk.textContent = sh.hook || sh.lines[0]?.text || '';
+    const dots = document.createElement('div'); dots.className = 'dots';
+    sh.lines.forEach((ln, i) => { const d = document.createElement('i'); const t = S.takes[key(sh.id, ln.i)];
+      d.className = lineDone(sh.id, ln) ? 'd' : (t ? 'x' : (s === S.cur.s && i === S.cur.i ? 'c' : '')); dots.appendChild(d); });
+    b.append(top, hk, dots);
+    b.onclick = () => { if (S.phase === 'rec') return; const i = sh.lines.findIndex(ln => !lineDone(sh.id, ln)); goto(s, i < 0 ? 0 : i); };
+    L.appendChild(b);
+  });
+}
+function renderLine(said){
+  const sh = curShort(), ln = curLine(); if (!ln) return;
+  $('where').textContent = `Short ${S.cur.s + 1} of ${shorts().length} · line ${S.cur.i + 1} of ${sh.lines.length}`;
+  $('hook').innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Hook: '; $('hook').append(b, document.createTextNode(sh.hook || ''));
+  const el = $('line'); el.textContent = '';
+  const text = ln.say || ln.text; const raw = text.split(/\s+/).filter(Boolean);
+  raw.forEach((w, k) => { const sp = document.createElement('span'); sp.textContent = w; if (said?.ok?.has(k)) sp.className = 'said'; if (said?.bad?.has(k)) sp.className = 'miss'; el.append(sp, document.createTextNode(' ')); });
+  const nx = sh.lines[S.cur.i + 1] || shorts()[S.cur.s + 1]?.lines[0];
+  $('next').textContent = nx ? 'Next: ' + (nx.say || nx.text) : 'Last line of the batch.';
+  const LD = $('lineDots'); LD.textContent = '';
+  sh.lines.forEach((l2, i) => { const d = document.createElement('button'); d.textContent = i + 1; d.title = l2.say || l2.text;
+    d.className = lineDone(sh.id, l2) ? 'd' : (i === S.cur.i ? 'c' : ''); d.onclick = () => { if (S.phase !== 'rec') goto(S.cur.s, i); }; LD.appendChild(d); });
+  const t = S.takes[key(sh.id, ln.i)]; $('playBtn').disabled = !(S.last?.blob || t?.blob);
+  const all = Object.values(S.tries), first = all.filter(x => x === 1).length;
+  $('firstTry').textContent = all.length ? `First-try passes: ${first}/${all.length}` : '';
+}
+// color live words: map aligned expected tokens back to the words on screen
+function liveColor(heard){
+  const ln = curLine(); if (!ln) return; const E = norm(ln.say || ln.text), ops = align(E, words(heard));
+  let lastOk = -1; ops.forEach(o => { if (o.t === 'ok') lastOk = Math.max(lastOk, o.e); });
+  const ok = new Set(); ops.forEach(o => { if (o.t === 'ok' || (o.t !== 'ins' && o.e <= lastOk)) ok.add(E[o.e].src); });
+  renderLine({ok});
+}
+function setState(txt){ $('state').textContent = txt; }
+function verdictBox(kind, title, items, note){
+  const v = $('verdict'); v.className = 'verdict ' + kind; v.textContent = '';
+  const h = document.createElement('h3'); h.textContent = title; v.appendChild(h);
+  if (items?.length) { const ul = document.createElement('ul'); for (const it of items) { const li = document.createElement('li'); const b = document.createElement('b'); b.textContent = it.why + ' ';
+    li.append(b, document.createTextNode(it.tip || '')); ul.appendChild(li); } v.appendChild(ul); }
+  if (note) { const n = document.createElement('div'); n.className = 'note'; n.textContent = note; v.appendChild(n); }
+  return v;
+}
+function measBox(m){
+  const T = targets(), M = $('meas'); M.textContent = ''; if (!m || m.pace == null) return;
+  const add = (label, val, good) => { const s = document.createElement('span'); s.textContent = label + ' '; const b = document.createElement('b'); b.textContent = val; b.className = good ? 'g' : 'r'; s.appendChild(b); M.appendChild(s); };
+  const pd = Math.round((m.pace / T.pace - 1) * 100);
+  add('Pace', Math.abs(pd) < 4 ? 'right on your usual' : `${Math.abs(pd)}% ${pd > 0 ? 'faster' : 'slower'} than your usual`, Math.abs(m.pace / T.pace - 1) <= T.paceTol);
+  add('Volume', `${m.level.toFixed(1)} dB (yours: ${T.level.toFixed(1)})`, Math.abs(m.level - T.level) <= T.levelTol);
+  add('Peak', `${m.peak.toFixed(1)} dB`, m.peak <= -0.3);
+  add('Longest pause', `${m.pause.toFixed(1)} s`, m.pause <= 1.1);
+}
+
+// ---------------------------------------------------------------- the booth loop
+function goto(s, i){ clearTimeout(S.auto); S.cur = {s, i}; S.last = null; renderList(); renderLine();
+  verdictBox('info', 'Read the line when the button turns square.', null, 'It stops by itself when you finish. If anything\'s off, you\'ll redo it.'); $('meas').textContent = ''; setState('Ready'); S.phase = 'ready'; }
+async function startRec(){
+  if (S.phase === 'rec' || S.phase === 'checking' || !curLine()) return;
+  clearTimeout(S.auto); if (mic.ctx?.state === 'suspended') await mic.ctx.resume();
+  S.phase = 'rec'; $('recBtn').classList.add('rec'); setState('Recording… read the line'); renderLine();
+  verdictBox('info', 'Listening…', null, 'Stops by itself after you finish, or press Space.');
+  recog.start(t => liveColor(t)); take.begin(() => stopRec());
+}
+async function stopRec(){
+  if (S.phase !== 'rec') return; S.phase = 'checking'; $('recBtn').classList.remove('rec'); setState('Checking…');
+  const [blob, heard] = await Promise.all([take.end(), recog.stop()]);
+  const ln = curLine(), sh = curShort(), k = key(sh.id, ln.i);
+  S.tries[k] = (S.tries[k] || 0) + 1;
+  let a; try { const {x, sr} = await decode(blob); a = analyze(x, sr, S.noiseDb); } catch(e) { a = {speech: false, peakDb: -100, clips: 0}; }
+  const recogOk = !!SR && !recog.err;
+  const v = judge(a, ln, heard, recogOk);
+  S.last = {blob, a, heard, v};
+  if (v.words) { const raw = (ln.say || ln.text).split(/\s+/).filter(Boolean), E = norm(ln.say || ln.text);
+    const bad = new Set([...v.words.bad].map(e => E[e]?.src).filter(x => x != null)); renderLine({ok: new Set(raw.map((_, i) => i).filter(i => !bad.has(i))), bad}); }
+  measBox(v.m); $('playBtn').disabled = false;
+  const onlyWords = !v.pass && v.problems.every(p => p.kind === 'words');
+  if (v.pass) return accept(false);
+  S.fails = (S.fails?.k === k ? S.fails : {k, words: 0}); if (onlyWords) S.fails.words++;
+  const box = verdictBox('bad', 'Redo this one', v.problems, 'Press Space to try again.');
+  if (!recogOk) box.appendChild(Object.assign(document.createElement('div'), {className: 'note', textContent: 'The word check isn\'t working in this browser right now, so only pace and volume were checked. Use Chrome or Edge.'}));
+  if (onlyWords && S.fails.words >= 3) {
+    const b = document.createElement('button'); b.textContent = 'It was right, keep it (the checker may be mishearing a name)'; b.onclick = () => accept(true); box.appendChild(b);
+  }
+  setState('Redo'); S.phase = 'verdict';
+}
+async function accept(override){
+  const sh = curShort(), ln = curLine(), {blob, a, heard, v} = S.last, k = key(sh.id, ln.i);
+  const rec = {blob, mime: blob.type, key: ln.key, i: ln.i, heard, words_checked: !!(SR && !recog.err), override: !!override,
+               syl_per_s: +(syllables(ln.say || ln.text) / a.dur).toFixed(3), level_db: +a.levelDb.toFixed(2), peak_db: +a.peakDb.toFixed(2),
+               speech: [+a.start.toFixed(3), +a.end.toFixed(3)], longest_pause: +a.longestPause.toFixed(2), tries: S.tries[k], at: new Date().toISOString()};
+  S.takes[k] = rec; if (!S.lines.practice) await store.put(k, rec); learn(a, syllables(ln.say || ln.text));
+  if (S.sent[sh.id]) { S.dirty = S.dirty || {}; S.dirty[sh.id] = true; }
+  setState('Good take ✓'); verdictBox('ok', override ? 'Kept ✓' : 'Nailed it ✓', null, S.tries[k] === 1 ? 'First try.' : `Took ${S.tries[k]} tries.`);
+  renderList(); renderLine({ok: new Set((ln.say || ln.text).split(/\s+/).map((_, i) => i))});
+  if (shortDone(sh)) sendShort(sh);
+  S.phase = 'verdict';
+  const nx = firstOpen();
+  if (!nx) { S.auto = setTimeout(() => { S.lines.practice ? verdictBox('ok', 'Practice done ✓', null, 'Your pace and volume targets are set from these takes. Your real lines arrive Monday morning.')
+    : verdictBox('ok', 'All done for this week! 🎉', null, 'Every Short is recorded. They go to Claude automatically; watch the list for "Sent to Claude ✓".'); setState('Done'); }, 900); return; }
+  S.auto = setTimeout(() => { goto(nx.s, nx.i);
+    if (S.handsFree) { setState('Next line in a moment…'); S.auto = setTimeout(() => { if (S.phase === 'ready') startRec(); }, 1400); } }, 1000);
+}
+async function sendShort(sh){
+  if (S.lines.practice) { toast('Practice take kept here only. Nothing was sent.'); return; }
+  if (S.sending?.[sh.id]) return; S.sending = S.sending || {}; S.sending[sh.id] = true; renderList();
+  try {
+    const dir = `${S.lines.batch}/${sh.id}`, files = [], lines = [];
+    for (const ln of sh.lines) { const t = S.takes[key(sh.id, ln.i)];
+      const ext = /mp4/.test(t.mime) ? 'm4a' : /ogg/.test(t.mime) ? 'ogg' : 'webm';
+      files.push({path: `${dir}/v${ln.i}.${ext}`, b64: await b64blob(t.blob)});
+      const {blob, ...meta} = t; lines.push({...meta, file: `v${ln.i}.${ext}`, text: ln.text, say: ln.say || ln.text}); }
+    const manifest = {booth: CFG.version, batch: S.lines.batch, short: sh.id, sent_at: new Date().toISOString(), mic: mic.label, lines};
+    files.push({path: `${dir}/take.json`, b64: b64text(JSON.stringify(manifest, null, 1))});
+    await commitFiles(files, `Voice: ${S.lines.batch} ${sh.id} (${sh.lines.length} lines, Reid)`);
+    S.sent[sh.id] = true; if (S.dirty) delete S.dirty[sh.id]; jset('vb.sent.' + S.lines.batch, S.sent);
+    toast(`Short ${shorts().indexOf(sh) + 1} sent to Claude ✓`);
+  } catch(e) { toast(`Couldn't send Short ${shorts().indexOf(sh) + 1}: ${e.message}. It's saved here; I'll retry when you reload.`, 8000); }
+  finally { delete S.sending[sh.id]; renderList(); }
+}
+function playBack(){ const ln = curLine(); const b = S.last?.blob || S.takes[key(curShort().id, ln.i)]?.blob; if (!b) return;
+  const a = new Audio(URL.createObjectURL(b)); a.play().catch(() => {}); a.onended = () => URL.revokeObjectURL(a.src); }
+
+// ---------------------------------------------------------------- mic check
+async function roomCheck(){
+  await mic.wake(); $('roomBtn').disabled = true; $('roomRes').textContent = 'Quiet please…'; const xs = [];
+  await new Promise(res => { const t0 = performance.now(), h = setInterval(() => { xs.push(mic.level().rms); if (performance.now() - t0 > 2000) { clearInterval(h); res(); } }, 30); });
+  S.noiseDb = median(xs); $('roomBtn').disabled = false;
+  const n = S.noiseDb;
+  if (n < -100) { $('roomRes').textContent = 'That was total silence, which means no sound is reaching the page from this mic. Talk and watch the bar above; if it doesn\'t move, pick another mic in the list.'; $('roomRes').className = 'note err'; S.noiseDb = null; return; }
+  $('roomRes').textContent = n < -62 ? `Nice and quiet (${n.toFixed(0)} dB).` : n < -52 ? `OK (${n.toFixed(0)} dB). A little background noise.` : `Noisy (${n.toFixed(0)} dB): close the door, turn off fans, then check again.`;
+  $('roomRes').className = n < -52 ? 'note' : 'note err';
+  show('warm', true); $('warmLine').textContent = WARM;
+}
+async function warmUp(){
+  if (S.phase === 'warm') { return; }
+  await mic.wake(); S.phase = 'warm'; $('warmBtn').disabled = true; $('warmRes').textContent = 'Recording… read the line.';
+  await new Promise(res => take.begin(res)); const blob = await take.end();
+  const {x, sr} = await decode(blob); const a = analyze(x, sr, S.noiseDb);
+  $('warmBtn').disabled = false; S.phase = 'off';
+  if (!a.speech) { $('warmRes').textContent = "I didn't hear you. Check the mic and try again."; $('warmRes').className = 'note err'; return; }
+  const pace = syllables(WARM) / a.dur; S.warm = {pace, level: a.levelDb};
+  const T = targets(); const msgs = [];
+  if (a.peakDb > -0.3 || a.clips > 24) msgs.push('it crackled: lean back a little');
+  if (a.levelDb < -40) msgs.push('very quiet: get closer to the mic');
+  if (T.n >= 5 && Math.abs(a.levelDb - T.level) > T.levelTol) msgs.push(`you're ${a.levelDb > T.level ? 'louder' : 'quieter'} than your usual ${T.level.toFixed(0)} dB: ${a.levelDb > T.level ? 'back off' : 'move closer'} a bit`);
+  if (T.n >= 5 && Math.abs(pace / T.pace - 1) > T.paceTol) msgs.push(`you're ${pace > T.pace ? 'faster' : 'slower'} than your usual pace`);
+  $('warmRes').textContent = msgs.length ? 'Warm-up done, but ' + msgs.join('; ') + '. Try it again until it sounds right.' : `Sounds good: volume ${a.levelDb.toFixed(0)} dB, pace set.`;
+  $('warmRes').className = msgs.length ? 'note err' : 'note';
+  if (!msgs.length || S.warmTries >= 1) show('checkDone', true); S.warmTries = (S.warmTries || 0) + 1;
+}
+
+// ---------------------------------------------------------------- startup
+async function loadAll(){
+  show('setup', false); show('empty', false);
+  try { S.lines = JSON.parse(await gh(`${R}/contents/${CFG.linesPath}?ref=${CFG.linesRef}`, {raw: true, allow404: false})); }
+  catch(e) {
+    if (e.status === 401 || e.status === 403) { $('tokMsg').textContent = 'GitHub didn\'t accept the key (' + e.status + '). Make a new one with the steps above.'; $('tokMsg').className = 'err'; return showSetup(); }
+    if (e.status === 404) {
+      let canSee = true; try { await gh(R); } catch(e2) { canSee = !(e2.status === 404 || e2.status === 403); }
+      if (!canSee) { $('tokMsg').textContent = 'Your key works, but it can\'t see the science-channel repo. Make a new key and pick science-channel under "Only select repositories".'; $('tokMsg').className = 'err'; return showSetup(); }
+      $('batchInfo').textContent = 'No lines yet'; $('emptyTitle').textContent = 'You\'re all set up ✓';
+      $('emptyText').textContent = 'Your key works. This week\'s lines aren\'t ready yet: Claude writes them Monday morning. Want to try the booth now? Practice with three sample lines (nothing gets sent).';
+      return show('empty', true); }
+    const blocked = e instanceof TypeError;
+    $('emptyTitle').textContent = 'Couldn\'t reach GitHub';
+    $('emptyText').textContent = blocked ? 'The browser blocked the connection. That usually means the page is open inside a preview (like the Claude app) instead of Chrome itself. Open the file straight in Chrome or Edge. If it\'s already in Chrome, check your internet and try again.'
+      : e.message + ' Try again in a minute.';
+    return show('empty', true);
+  }
+  if (!S.lines?.shorts?.length) { $('batchInfo').textContent = 'No lines yet'; return show('empty', true); }
+  return openBatch();
+}
+const PRACTICE = {batch: 'practice', practice: true, due: null, shorts: [{id: 'p1', date: null, hook: 'Practice run: nothing is sent', lines: [
+  {i: 0, text: "Earth's core is about as hot as the surface of the Sun.", say: "Earth's core is about as hot as the surface of the Sun.", key: 'p0'},
+  {i: 1, text: 'A day on Venus lasts longer than its whole year.', say: 'A day on Venus lasts longer than its whole year.', key: 'p1'},
+  {i: 2, text: "The top of Mount Everest is rock that formed on the sea floor.", say: "The top of Mount Everest is rock that formed on the sea floor.", key: 'p2'}]}]};
+async function openBatch(){
+  show('empty', false);
+  if (S.lines.practice) { $('batchInfo').textContent = 'Practice run · nothing is sent'; }
+  else {
+  const due = new Date(S.lines.due);
+  $('batchInfo').innerHTML = ''; $('batchInfo').append(`Batch ${S.lines.batch.split('-')[0]} · ${S.lines.shorts.length} Shorts · `);
+  const d = document.createElement('span'); d.id = 'due'; d.textContent = (due < new Date() ? 'the build already started ' : 'record by ') + fmtDate(S.lines.due); $('batchInfo').appendChild(d);
+  S.sent = jget('vb.sent.' + S.lines.batch, {});
+  try { Object.assign(S.sent, await sentShorts(S.lines.batch)); } catch(e) {}
+  }
+  if (!S.lines.practice) for (const sh of shorts()) for (const ln of sh.lines) { const t = await store.get(key(sh.id, ln.i)); if (t) S.takes[key(sh.id, ln.i)] = t; }
+  for (const sh of shorts()) if (shortDone(sh) && !S.sent[sh.id]) sendShort(sh);      // retry anything that didn't go
+  show('check', true);
+  try { await mic.open(lsGet('vb.mic') || undefined); } catch(e) { try { await mic.open(); } catch(e2) { $('micWarn').textContent = 'I can\'t use the microphone: allow it in the browser\'s address bar, then reload.'; $('micWarn').className = 'err'; return; } }
+  mic.openedAt = performance.now(); await listMics(); if (!S.meterOn) { S.meterOn = true; requestAnimationFrame(meterLoop); }
+}
+function showSetup(){
+  const u = new URL('https://github.com/settings/personal-access-tokens/new');
+  u.search = new URLSearchParams({name: 'Starlight Voice Booth', description: 'Voice booth: reads the weekly lines, saves recordings to the voice branch',
+    target_name: CFG.owner, expires_in: '365', contents: 'write'}).toString();
+  $('tokLink').href = u.href; show('setup', true); show('check', false); show('studio', false);
+}
+function startStudio(){
+  show('check', false); show('studio', true);
+  const nx = firstOpen(); if (nx) goto(nx.s, nx.i); else { goto(0, 0); verdictBox('ok', 'Everything\'s recorded and sent ✓', null, 'Pick any line on the left to re-record it.'); }
+}
+$('tokSave').onclick = () => { const t = $('tokIn').value.trim(); if (!/^(github_pat_|ghp_)\w+/.test(t)) { $('tokMsg').textContent = 'That doesn\'t look like a GitHub key. It starts with github_pat_.'; $('tokMsg').className = 'err'; return; }
+  S.token = t; lsSet('vb.token', t); $('tokIn').value = ''; loadAll(); };
+$('micSel').onchange = async () => { lsSet('vb.mic', $('micSel').value); await mic.open($('micSel').value); mic.openedAt = performance.now(); lsSet('vb.micLabel', mic.label); await listMics(); };
+['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => mic.wake(), true));   // Chrome starts sound paused until you click
+$('roomBtn').onclick = roomCheck;
+$('warmBtn').onclick = warmUp;
+$('goBtn').onclick = () => { lsSet('vb.micLabel', mic.label); startStudio(); };
+$('reloadBtn').onclick = loadAll;
+$('practiceBtn').onclick = () => { S.lines = PRACTICE; S.sent = {}; S.takes = {}; openBatch(); };
+$('recBtn').onclick = () => S.phase === 'rec' ? stopRec() : startRec();
+$('playBtn').onclick = playBack;
+$('handsFree').checked = S.handsFree; $('handsFree').onchange = e => { S.handsFree = e.target.checked; lsSet('vb.hands', S.handsFree ? '1' : '0'); };
+$('gearBtn').onclick = () => { const on = $('settings').classList.contains('hide'); show('settings', on); const T = targets();
+  $('baseInfo').textContent = T.n ? `Your usual pace and volume (${T.level.toFixed(1)} dB) come from your last ${T.n} good takes.` : 'Your usual pace and volume come from the warm-up until you have a few good takes.'; if (on) $('settings').scrollIntoView({behavior: 'smooth'}); };
+$('recheckBtn').onclick = () => { show('studio', false); show('checkDone', false); show('check', true); show('settings', false); };
+$('resetBase').onclick = () => { jset('vb.base2', {pace: [], level: []}); toast('Targets reset. They\'ll learn from your next good takes.'); };
+$('forgetTok').onclick = () => { lsSet('vb.token', null); S.token = null; toast('Key removed.'); showSetup(); };
+$('ver').textContent = CFG.version;
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea')) return;
+  const studio = !$('studio').classList.contains('hide'), check = !$('check').classList.contains('hide');
+  if (e.code === 'Space') { e.preventDefault(); document.activeElement?.blur?.();
+    if (studio) { S.phase === 'rec' ? stopRec() : (S.phase === 'ready' || S.phase === 'verdict') && startRec(); }
+    else if (check && !$('warm').classList.contains('hide')) warmUp(); }
+  else if (e.key === 'p' || e.key === 'P') { if (studio) playBack(); }
+  else if (e.key === 'Escape') { clearTimeout(S.auto); if (S.phase === 'rec') stopRec(); setState('Paused'); }
+});
+window.addEventListener('beforeunload', e => { if (Object.keys(S.sending || {}).length) { e.preventDefault(); e.returnValue = ''; } });
+window.__vb = {norm, align, checkWords, analyze, judge, num2w, syllables, S}; window.__vbmic = mic;
+let framed = false; try { framed = window.self !== window.top; } catch(e) { framed = true; }
+if (framed || !navigator.mediaDevices?.getUserMedia) show('framed', true);
+if (!S.token) showSetup(); else loadAll();
+}
+</script>
+</body>
+</html>
