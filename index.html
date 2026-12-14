@@ -78,6 +78,8 @@ a{color:var(--gold)}
     <p id="micWarn" class="note"></p>
     <div class="meter" style="height:22px;margin-top:8px" title="Live mic level"><div class="lv" id="lv2"></div></div>
     <p id="micLive" class="note">Say something: this bar should jump when you talk.</p>
+    <div class="row" style="margin-top:14px"><b>Word check:</b> <span id="srStatus" class="note">checking…</span></div>
+    <div class="row" style="margin-top:8px"><button id="srInstall" class="primary hide">Turn on the word check (one-time download)</button><button id="srTest" class="hide">Test the word check</button><span id="srHeard" class="note"></span></div>
     <div class="row" style="margin-top:14px"><button id="roomBtn" class="primary">1 · Room check (stay quiet 2 s)</button><span id="roomRes" class="note"></span></div>
     <div id="warm" class="hide" style="margin-top:18px">
       <p><b>2 · Warm-up.</b> Read this out loud the way you'll read the real lines. It sets your volume and pace for today.</p>
@@ -138,7 +140,7 @@ a{color:var(--gold)}
       <p class="note" id="sendNote" style="margin-top:12px">Each Short goes to Claude on its own as soon as all its lines pass.</p>
     </aside>
     <div class="booth card">
-      <div class="where"><span id="where"></span><span id="firstTry"></span></div>
+      <div class="where"><span id="where"></span><span><span id="srChip"></span> · <span id="firstTry"></span></span></div>
       <div class="lineDots" id="lineDots"></div>
       <div class="hook" id="hook"></div>
       <p class="line" id="line" aria-live="polite"></p>
@@ -169,7 +171,7 @@ a{color:var(--gold)}
 {
 // ---------------------------------------------------------------- config
 const CFG = {owner: 'reidnix', repo: 'science-channel', linesPath: 'channel/voice_lines.json', linesRef: 'main',
-             branch: 'voice', version: '1.0', api: (lsGet('vb.api') || 'https://api.github.com')};
+             branch: 'voice', version: '1.1', api: (lsGet('vb.api') || 'https://api.github.com')};
 const R = `/repos/${CFG.owner}/${CFG.repo}`;
 const WARM = 'Starlight and Stone. One amazing fact about space and Earth, every single day.';
 const SIL_MS = 1300, MAX_MS = 45000;          // auto-stop after this much quiet once you've started; hard cap
@@ -409,12 +411,33 @@ function judge(a, ln, heard, recogOk){
 
 // ---------------------------------------------------------------- speech recognition (Chrome / Edge)
 const SR = window.__VBSR || window.SpeechRecognition || window.webkitSpeechRecognition;
+// Chrome can run the word check on this PC (processLocally) once its English speech model is installed. That avoids
+// the 'network' error some PCs get from Google's speech servers, and keeps the voice on the PC.
+const SR_OPTS = {langs: ['en-US'], processLocally: true};
+const SR_WHY = {network: 'Chrome couldn\'t reach Google\'s speech service.', 'not-allowed': 'Chrome blocked the mic for the word check.',
+  'service-not-allowed': 'Chrome blocked the word check.', 'audio-capture': 'The word check couldn\'t open the mic.',
+  'language-not-supported': 'The on-PC speech model isn\'t installed yet.', unsupported: 'This browser has no word check. Use Chrome.', start: 'The word check didn\'t start.'};
+async function speechSetup(){
+  const st = $('srStatus'); show('srInstall', false); show('srTest', false);
+  if (!SR) { S.srState = 'none'; st.textContent = 'not available in this browser. Use Chrome.'; st.className = 'err'; return chip(); }
+  let a = 'unavailable';
+  if (typeof SR.available === 'function') { try { a = await SR.available(SR_OPTS); } catch(e) {} }
+  if (a === 'available') { S.srLocal = true; S.srState = 'local'; st.textContent = 'on ✓ It runs on your PC, so your voice isn\'t sent anywhere for it.'; st.className = 'note'; show('srTest', true); }
+  else if (a === 'downloadable' || a === 'downloading') {
+    S.srLocal = false; S.srState = 'needs';
+    st.textContent = a === 'downloading' ? 'Chrome is downloading its English speech model…' : 'needs Chrome\'s English speech model, a one-time download, so it can run on your PC. Click the button.';
+    st.className = 'err'; show('srInstall', a !== 'downloading'); if (a === 'downloading') setTimeout(speechSetup, 4000);
+  } else { S.srLocal = false; S.srState = 'cloud'; st.textContent = 'on (uses Google\'s speech service).'; st.className = 'note'; show('srTest', true); }
+  chip();
+}
+function chip(){ const c = $('srChip'); if (!c) return; c.textContent = S.srState === 'local' || S.srState === 'cloud' ? 'Word check: on' : 'Word check: OFF (mic check screen)'; c.style.color = S.srState === 'local' || S.srState === 'cloud' ? '' : 'var(--warn)'; }
 const recog = {
   r: null, prev: '', fin: '', int: '', err: null, live: false, done: null,
   start(onText){
     this.prev = this.fin = this.int = ''; this.err = null; this.live = true; this.onText = onText;
     if (!SR) { this.err = 'unsupported'; return; }
     const r = this.r = new SR(); r.lang = 'en-US'; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+    if (S.srLocal) { try { r.processLocally = true; } catch(e) {} }
     r.onresult = e => { let f = '', i = ''; for (let k = 0; k < e.results.length; k++) { const x = e.results[k]; if (x.isFinal) f += x[0].transcript + ' '; else i += x[0].transcript + ' '; }
       this.fin = f; this.int = i; this.onText && this.onText(this.text()); };
     r.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') this.err = e.error; };
@@ -550,7 +573,7 @@ function renderLine(said){
   const LD = $('lineDots'); LD.textContent = '';
   sh.lines.forEach((l2, i) => { const d = document.createElement('button'); d.textContent = i + 1; d.title = l2.say || l2.text;
     d.className = lineDone(sh.id, l2) ? 'd' : (i === S.cur.i ? 'c' : ''); d.onclick = () => { if (S.phase !== 'rec') goto(S.cur.s, i); }; LD.appendChild(d); });
-  const t = S.takes[key(sh.id, ln.i)]; $('playBtn').disabled = !(S.last?.blob || t?.blob);
+  const t = S.takes[key(sh.id, ln.i)]; $('playBtn').disabled = !(S.last?.blob || t?.blob); chip();
   const all = Object.values(S.tries), first = all.filter(x => x === 1).length;
   $('firstTry').textContent = all.length ? `First-try passes: ${first}/${all.length}` : '';
 }
@@ -603,10 +626,11 @@ async function stopRec(){
     const bad = new Set([...v.words.bad].map(e => E[e]?.src).filter(x => x != null)); renderLine({ok: new Set(raw.map((_, i) => i).filter(i => !bad.has(i))), bad}); }
   measBox(v.m); $('playBtn').disabled = false;
   const onlyWords = !v.pass && v.problems.every(p => p.kind === 'words');
-  if (v.pass) return accept(false);
+  if (v.pass) { await accept(false); if (!recogOk) $('verdict').appendChild(Object.assign(document.createElement('div'), {className: 'note',
+    textContent: 'Heads-up: the word check didn\'t run on this take (' + (SR_WHY[recog.err] || recog.err || 'unknown') + '), so only pace and volume were checked.'})); return; }
   S.fails = (S.fails?.k === k ? S.fails : {k, words: 0}); if (onlyWords) S.fails.words++;
   const box = verdictBox('bad', 'Redo this one', v.problems, 'Press Space to try again.');
-  if (!recogOk) box.appendChild(Object.assign(document.createElement('div'), {className: 'note', textContent: 'The word check isn\'t working in this browser right now, so only pace and volume were checked. Use Chrome or Edge.'}));
+  if (!recogOk) box.appendChild(Object.assign(document.createElement('div'), {className: 'note', textContent: 'The word check didn\'t run on this take (' + (SR_WHY[recog.err] || recog.err || 'unknown') + '), so only pace and volume were checked. The mic check screen can fix it.'}));
   if (onlyWords && S.fails.words >= 3) {
     const b = document.createElement('button'); b.textContent = 'It was right, keep it (the checker may be mishearing a name)'; b.onclick = () => accept(true); box.appendChild(b);
   }
@@ -614,7 +638,7 @@ async function stopRec(){
 }
 async function accept(override){
   const sh = curShort(), ln = curLine(), {blob, a, heard, v} = S.last, k = key(sh.id, ln.i);
-  const rec = {blob, mime: blob.type, key: ln.key, i: ln.i, heard, words_checked: !!(SR && !recog.err), override: !!override,
+  const rec = {blob, mime: blob.type, key: ln.key, i: ln.i, heard, words_checked: !!(SR && !recog.err), recog_error: recog.err || null, word_check: S.srState, override: !!override,
                syl_per_s: +(syllables(ln.say || ln.text) / a.dur).toFixed(3), level_db: +a.levelDb.toFixed(2), peak_db: +a.peakDb.toFixed(2),
                speech: [+a.start.toFixed(3), +a.end.toFixed(3)], longest_pause: +a.longestPause.toFixed(2), tries: S.tries[k], at: new Date().toISOString()};
   S.takes[k] = rec; if (!S.lines.practice) await store.put(k, rec); learn(a, syllables(ln.say || ln.text));
@@ -717,7 +741,7 @@ async function openBatch(){
   for (const sh of shorts()) if (shortDone(sh) && !S.sent[sh.id]) sendShort(sh);      // retry anything that didn't go
   show('check', true);
   try { await mic.open(lsGet('vb.mic') || undefined); } catch(e) { try { await mic.open(); } catch(e2) { $('micWarn').textContent = 'I can\'t use the microphone: allow it in the browser\'s address bar, then reload.'; $('micWarn').className = 'err'; return; } }
-  mic.openedAt = performance.now(); await listMics(); if (!S.meterOn) { S.meterOn = true; requestAnimationFrame(meterLoop); }
+  speechSetup(); mic.openedAt = performance.now(); await listMics(); if (!S.meterOn) { S.meterOn = true; requestAnimationFrame(meterLoop); }
 }
 function showSetup(){
   const u = new URL('https://github.com/settings/personal-access-tokens/new');
@@ -734,6 +758,14 @@ $('tokSave').onclick = () => { const t = $('tokIn').value.trim(); if (!/^(github
 $('micSel').onchange = async () => { lsSet('vb.mic', $('micSel').value); await mic.open($('micSel').value); mic.openedAt = performance.now(); lsSet('vb.micLabel', mic.label); await listMics(); };
 ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => mic.wake(), true));   // Chrome starts sound paused until you click
 $('roomBtn').onclick = roomCheck;
+$('srInstall').onclick = async () => { $('srInstall').disabled = true; $('srStatus').textContent = 'Downloading Chrome\'s English speech model… this can take a minute.';
+  try { const ok = await SR.install(SR_OPTS); if (!ok) $('srHeard').textContent = 'Chrome said no to the download. Try again in a minute.'; }
+  catch(e) { $('srHeard').textContent = 'Chrome couldn\'t download it: ' + e.message; }
+  $('srInstall').disabled = false; await speechSetup(); };
+$('srTest').onclick = () => { if (S.phase === 'rec') return; const h = $('srHeard'); h.textContent = 'Listening… say "testing one two three".'; h.className = 'note';
+  recog.start(t => { h.textContent = 'Heard: "' + t + '"'; }); setTimeout(async () => { const t = await recog.stop();
+    if (recog.err) { h.textContent = 'It didn\'t work: ' + (SR_WHY[recog.err] || recog.err); h.className = 'err'; }
+    else { h.textContent = t ? `Heard: "${t}" ✓ The word check works.` : 'It didn\'t hear anything. Speak a bit louder and try again.'; h.className = t ? 'note' : 'err'; } }, 4500); };
 $('warmBtn').onclick = warmUp;
 $('goBtn').onclick = () => { lsSet('vb.micLabel', mic.label); startStudio(); };
 $('reloadBtn').onclick = loadAll;
