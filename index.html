@@ -171,7 +171,7 @@ a{color:var(--gold)}
 {
 // ---------------------------------------------------------------- config
 const CFG = {owner: 'reidnix', repo: 'science-channel', linesPath: 'channel/voice_lines.json', linesRef: 'main',
-             branch: 'voice', version: '1.1', api: (lsGet('vb.api') || 'https://api.github.com')};
+             branch: 'voice', version: '1.2', api: (lsGet('vb.api') || 'https://api.github.com')};
 const R = `/repos/${CFG.owner}/${CFG.repo}`;
 const WARM = 'Starlight and Stone. One amazing fact about space and Earth, every single day.';
 const SIL_MS = 1300, MAX_MS = 45000;          // auto-stop after this much quiet once you've started; hard cap
@@ -317,6 +317,9 @@ function align(E, H){
   return ops.reverse();
 }
 const words = s => norm(s).map(x => x.w);
+function reachedEnd(E, heard){ const H = words(heard); if (!H.length) return false; let lastE = -1;
+  for (const o of align(E, H)) if (o.t === 'ok' || o.t === 'sub') lastE = Math.max(lastE, o.e);
+  return lastE >= E.length - 1; }
 // syllables give a steadier pace than words (long words take longer to say)
 function syl(w){ w = w.replace(/[^a-z]/g, ''); if (!w) return 0; if (w.length <= 3) return 1;
   w = w.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '').replace(/^y/, ''); const m = w.match(/[aeiouy]{1,2}/g); return Math.max(1, m ? m.length : 1); }
@@ -445,8 +448,22 @@ const recog = {
     try { r.start(); } catch(e) { this.err = 'start'; }
   },
   text(){ return (this.prev + this.fin + this.int).replace(/\s+/g, ' ').trim(); },
+  // The recognizer (especially on-PC) can lag behind the voice: keep it going after the recording stops until its words
+  // reach the end of the line, or nothing new has come in for 2.5 s, at most 12 s. Then stop and take what it has.
+  async finish(E, onWait){
+    if (!this.r || this.err) return this.stop();
+    const t0 = performance.now(); let last = this.text(), changed = t0;
+    while (performance.now() - t0 < 12000 && !this.err) {
+      if (reachedEnd(E, last)) break;
+      if (performance.now() - changed > 2500) break;
+      onWait && onWait();
+      await new Promise(r => setTimeout(r, 120));
+      const t = this.text(); if (t !== last) { last = t; changed = performance.now(); }
+    }
+    return this.stop();
+  },
   stop(){ this.live = false; if (!this.r || this.err === 'unsupported') return Promise.resolve(this.text());
-    return new Promise(res => { const fin = () => { clearTimeout(to); this.done = null; res(this.text()); }; const to = setTimeout(fin, 2500); this.done = fin; try { this.r.stop(); } catch(e) { fin(); } }); },
+    return new Promise(res => { const fin = () => { clearTimeout(to); this.done = null; res(this.text()); }; const to = setTimeout(fin, 4000); this.done = fin; try { this.r.stop(); } catch(e) { fin(); } }); },
 };
 
 // ---------------------------------------------------------------- mic
@@ -615,8 +632,10 @@ async function startRec(){
 }
 async function stopRec(){
   if (S.phase !== 'rec') return; S.phase = 'checking'; $('recBtn').classList.remove('rec'); setState('Checking…');
-  const [blob, heard] = await Promise.all([take.end(), recog.stop()]);
   const ln = curLine(), sh = curShort(), k = key(sh.id, ln.i);
+  const blob = await take.end();
+  verdictBox('info', 'Checking your words…', null, 'Give it a second: the word check is catching up to what you said.');
+  const heard = await recog.finish(norm(ln.say || ln.text), () => setState('Checking your words…'));
   S.tries[k] = (S.tries[k] || 0) + 1;
   let a; try { const {x, sr} = await decode(blob); a = analyze(x, sr, S.noiseDb); } catch(e) { a = {speech: false, peakDb: -100, clips: 0}; }
   const recogOk = !!SR && !recog.err;
